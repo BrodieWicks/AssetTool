@@ -17,13 +17,13 @@ The owner clarified that this is a personal, non-commercial hobby prototype and 
 | Organisation                                                                           | `f2a13e3d-a82e-496d-bd01-6239635c6e8c` — Impulse Inspect Development                                     |
 | [Local app](http://localhost:8082)                                                     | Expo started on port 8082; public-only `.env` configured and Git-ignored; sign-in screen renders         |
 
-The development organisation and mock AI settings exist. Its first Auth user and administrator membership are still pending. Supabase dashboard access and Impulse Inspect sign-in are distinct accounts.
+The owner's first Auth user is confirmed and assigned administrator membership in the existing development organisation. Supabase dashboard access and Impulse Inspect sign-in are distinct accounts. The app sign-in screen currently reports an unsuccessful login; a successful app session is still required for end-to-end verification.
 
 ## Owner's next step
 
-The [Supabase Auth form](https://supabase.com/dashboard/project/upijkvzhlxxppnshowdy/auth/users?new=true) is prepared at **Create a new user**, with **Auto confirm user** checked. Enter an email and password privately and click **Create user**. The form states that no confirmation email is sent. Browser credential-entry rules require the owner to set and submit the password; do not put it in chat.
+Open the [local app](http://localhost:8082) and sign in privately with the email/password just created in Supabase Authentication. Do not use the Supabase dashboard login unless it happens to be the same credentials. Do not put the password in chat.
 
-After creation, bind that Auth UUID to the existing organisation above as administrator. Do not run organisation provisioning again or create a duplicate organisation. Then verify sign-in, tenant isolation, private evidence, sync, explicit mock processing and manual report export. No OpenAI key is needed for those checks.
+Administrator membership is already assigned. Do not run organisation provisioning again or create a duplicate organisation. After sign-in, verify private evidence, sync, explicit mock processing and manual report export. No OpenAI key is needed for those checks.
 
 ## Database configuration
 
@@ -37,7 +37,9 @@ Applied and verified in filename order:
 
 All nine application tables have RLS enabled. `inspection-evidence` is private, permits only the configured media types, and has a 25 MiB object limit. Client evidence remains immutable. Client direct inspection writes and billing RPCs are denied; revision-safe writes and service-only accounting remain in force. Hosted migration history versions were aligned with the checked-in filenames, avoiding duplicate DDL on later CLI pushes. Do not reset this hosted database.
 
-The optional platform auto-RLS event-trigger helper had unnecessary API execution grants; migration four removes them without disabling automatic RLS. The remaining [authenticated security-definer advisor warning](https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable) covers intentional, membership-checked `member_role` and `save_inspection` functions. Anonymous execution remains denied. Actual signed-in tenant/storage behaviour is still awaiting an app account.
+The optional platform auto-RLS event-trigger helper had unnecessary API execution grants; migration four removes them without disabling automatic RLS. The remaining [authenticated security-definer advisor warning](https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable) covers intentional, membership-checked `member_role` and `save_inspection` functions. Anonymous execution remains denied.
+
+Hosted PostgreSQL checks passed for administrator membership, foreign-organisation read/write isolation, revision-safe create/update, duplicate create rejection, denied direct writes and client billing calls, viewer restrictions, reservation/result caching, organisation and inspection budgets, and operation allowances. These checks used transaction-local role/claim simulation and rolled back every test write. They do not verify a real signed-in JWT or the Storage HTTP API. The original administrator membership remains intact, with no retained test inspections or AI jobs.
 
 ## Backend and secret configuration
 
@@ -120,6 +122,6 @@ Current work has incurred no paid AI or subscription purchase. Mock AI costs $0.
 
 Passed: **57 automated tests**, TypeScript, emitted Node smoke check, all 16 browser tests and web export through [Linux CI for the deployed code](https://github.com/BrodieWicks/AssetTool/actions/runs/46317538489). Embedded PostgreSQL exercises all migrations, grants/RLS, accounting and reconciliation.
 
-Live checks passed: database migrations and seed, nine RLS flags, private bucket configuration, role grants/advisor review, `/health` 200, database-backed `/ready` 200, unauthenticated/invalid/local-demo processing 401, zero AI jobs/USD 0, and the configured local sign-in screen.
+Live checks passed: database migrations and seed, nine RLS flags, private bucket configuration, role grants/advisor review, confirmed Auth user and administrator membership, hosted transactional tenant/revision/billing/budget checks described above, `/health` 200, database-backed `/ready` 200, unauthenticated/invalid/local-demo processing 401, zero AI jobs/USD 0, and the configured local sign-in screen.
 
-Pending: first app Auth user/admin membership and successful sign-in; actual signed-in tenant isolation, private evidence/sync, mock processing/report workflow; hosted verification script; paid models/account availability and billed usage; physical iPhone media/lifecycle/PDF behaviour; load/cold-start/memory tests, backups/disaster recovery and independent security review. No payments, advanced scanning or robotics were added.
+Pending: successful app sign-in; actual JWT-backed tenant isolation, private evidence/sync, mock processing/report workflow; hosted verification script; paid models/account availability and billed usage; physical iPhone media/lifecycle/PDF behaviour; load/cold-start/memory tests, backups/disaster recovery and independent security review. No payments, advanced scanning or robotics were added.

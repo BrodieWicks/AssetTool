@@ -65,7 +65,7 @@ Paid processing requires an authenticated estimate plus a separate confirmation 
 
 See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md) and [capture reliability details](docs/CAPTURE_RELIABILITY.md).
 
-The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the migrated Sydney Supabase project and healthy Vercel Hobby development API. Live health/database readiness and unauthenticated rejection pass. The owner approved Supabase-authenticated API access for the personal prototype; the first app Auth/admin account and signed-in testing remain pending. Local public configuration is ready on Expo port 8082, and paid processing stays locked off.
+The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the migrated Sydney Supabase project and healthy Vercel Hobby development API. Live health/database readiness, unauthenticated rejection and transactional database isolation/budget checks pass. The owner's confirmed Auth account has administrator membership; successful app sign-in and signed-in workflow testing remain pending. Local public configuration is ready on Expo port 8082, and paid processing stays locked off.
 
 ## Continuous mobile capture
 
