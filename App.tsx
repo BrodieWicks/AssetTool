@@ -1,0 +1,1592 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { randomUUID } from "expo-crypto";
+import * as Location from "expo-location";
+import {
+  useAudioPlayer,
+  useAudioRecorder,
+  useAudioRecorderState,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from "expo-audio";
+import { Badge, Button, Field, colors, styles } from "./src/components";
+import {
+  DEMO_ORG,
+  draftSummary,
+  mockSuggestion,
+  newInspection,
+  newObservation,
+  reviewObservation,
+  templates,
+  type Evidence,
+  type Inspection,
+  type Observation,
+  type Location as EvidenceLocation,
+} from "./src/domain";
+import { syntheticInspection } from "./src/synthetic";
+import { openLocalStore } from "./src/storage";
+import type { LocalRecord, LocalStore } from "./src/storage.types";
+import {
+  readBytes,
+  retainFile,
+  resizePhoto,
+  sha256,
+  exportReport,
+  writeBytes,
+} from "./src/files";
+import { apiRequest, liveMode, supabase } from "./src/supabase";
+import { supabaseTransport, syncInspection } from "./src/sync";
+import CaptureCamera from "./src/CaptureCamera";
+import Admin from "./src/Admin";
+import {
+  getWorkspaceContext,
+  setWorkspaceContext,
+} from "./src/workspaceContext";
+
+function AudioEvidence({ uri }: { uri: string }) {
+  const player = useAudioPlayer(uri);
+  return (
+    <Button
+      title="Play voice note"
+      secondary
+      onPress={() => {
+        void player.seekTo(0);
+        player.play();
+      }}
+    />
+  );
+}
+function Workspace() {
+  const wide = useWindowDimensions().width >= 900;
+  const [page, setPage] = useState<
+    "inspections" | "capture" | "report" | "admin"
+  >("inspections");
+  const [records, setRecords] = useState<LocalRecord[]>([]);
+  const [current, setCurrent] = useState<Inspection | null>(null);
+  const currentRef = useRef<Inspection | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [saveState, setSaveState] = useState("Opening local workspace…");
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [availableTemplates, setAvailableTemplates] = useState<
+    {
+      id: string;
+      name: string;
+      configuration?: { brand?: string; reportTitle?: string };
+    }[]
+  >([...templates]);
+  const [camera, setCamera] = useState(false);
+  const [userId, setUserId] = useState(liveMode ? "" : "demo");
+  const [memberships, setMemberships] = useState<
+    { organisation_id: string; role: string }[]
+  >([]);
+  const [org, setOrg] = useState(DEMO_ORG);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [store, setStore] = useState<LocalStore | null>(null);
+  const storeRef = useRef<LocalStore | null>(null);
+  const saveFailure = useRef<unknown>(null);
+  const writes = useRef(Promise.resolve());
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recording = useAudioRecorderState(recorder);
+  const recordingTarget = useRef<{
+    inspectionId: string;
+    observationId: string;
+    timestamp: string;
+  } | null>(null);
+  const authUser = useRef("");
+  const observation = current?.observations.find((o) => o.id === selected);
+  const admin =
+    !liveMode ||
+    memberships.find((m) => m.organisation_id === org)?.role === "admin";
+  const editor =
+    !liveMode ||
+    ["admin", "inspector"].includes(
+      memberships.find((m) => m.organisation_id === org)?.role || "",
+    );
+  const errorMessage = (e: unknown) =>
+    setMessage(
+      e instanceof Error
+        ? e.message
+        : "Operation failed. Your saved evidence remains on this device.",
+    );
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    const update = async (id: string | undefined) => {
+      if (!active || authUser.current === (id || "")) return;
+      authUser.current = id || "";
+      setUserId(id || "");
+      setCurrent(null);
+      currentRef.current = null;
+      setRecords([]);
+      setStore(null);
+      storeRef.current = null;
+      if (id) {
+        const cached = await getWorkspaceContext(id).catch(() => null);
+        if (active && authUser.current === id && cached) {
+          setMemberships(cached.memberships);
+          setOrg(cached.organisationId);
+        }
+        const { data, error } = await supabase!
+          .from("organisation_members")
+          .select("organisation_id,role")
+          .eq("user_id", id);
+        if (error) {
+          setMessage(
+            "Organisation access could not be refreshed. Previously authorised offline capture remains available; synchronisation requires a valid server session.",
+          );
+          return;
+        }
+        if (active && authUser.current === id) {
+          setMemberships(data || []);
+          if (data?.[0]) {
+            const selectedOrg = data.some(
+              (m) => m.organisation_id === cached?.organisationId,
+            )
+              ? cached!.organisationId
+              : data[0].organisation_id;
+            setOrg(selectedOrg);
+            await setWorkspaceContext(id, {
+              memberships: data,
+              organisationId: selectedOrg,
+            }).catch(errorMessage);
+          }
+        }
+      } else setMemberships([]);
+    };
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => update(data.session?.user.id));
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setTimeout(() => void update(session?.user.id), 0);
+    });
+    return () => {
+      active = false;
+      data.subscription.unsubscribe();
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    if (!userId) return;
+    setCurrent(null);
+    currentRef.current = null;
+    setStore(null);
+    storeRef.current = null;
+    setRecords([]);
+    void openLocalStore(`${userId}-${org}`)
+      .then(async (local) => {
+        if (!active) return;
+        setStore(local);
+        storeRef.current = local;
+        setRecords(await local.list());
+        setSaveState("All changes saved on this device");
+      })
+      .catch(errorMessage);
+    return () => {
+      active = false;
+    };
+  }, [userId, org]);
+  useEffect(() => {
+    if (
+      liveMode &&
+      userId &&
+      memberships.some((m) => m.organisation_id === org)
+    )
+      void setWorkspaceContext(userId, {
+        memberships,
+        organisationId: org,
+      }).catch(errorMessage);
+  }, [userId, org, memberships]);
+  useEffect(() => {
+    if (recording.isRecording && recording.durationMillis >= 600000)
+      void stopRecording();
+  }, [recording.durationMillis]);
+  useEffect(() => {
+    if (!supabase || !userId) return;
+    void supabase
+      .from("inspection_templates")
+      .select("id,name,configuration")
+      .or(`organisation_id.is.null,organisation_id.eq.${org}`)
+      .then(({ data, error }) => {
+        if (error) errorMessage(error);
+        else if (data) setAvailableTemplates(data);
+      });
+  }, [userId, org]);
+  function save(next: Inspection) {
+    if (!store) return;
+    const updated = { ...next, updatedAt: new Date().toISOString() };
+    currentRef.current = updated;
+    setCurrent(updated);
+    setSaveState("Saving on this device…");
+    writes.current = writes.current
+      .then(async () => {
+        await store.save(updated);
+        saveFailure.current = null;
+        const savedRecords = await store.list();
+        if (storeRef.current === store) {
+          setRecords(savedRecords);
+          setSaveState("All changes saved on this device");
+        }
+      })
+      .catch((e) => {
+        saveFailure.current = e;
+        setSaveState("Save failed — keep this screen open");
+        errorMessage(e);
+      });
+  }
+  async function flushWrites() {
+    await writes.current;
+    if (saveFailure.current) throw saveFailure.current;
+  }
+  function updateInspection(patch: Partial<Inspection>) {
+    if (currentRef.current) save({ ...currentRef.current, ...patch });
+  }
+  function updateObservation(
+    id: string,
+    patch: Partial<Observation>,
+    invalidate = false,
+  ) {
+    const inspection = currentRef.current;
+    if (!inspection) return;
+    save({
+      ...inspection,
+      status: inspection.status === "approved" ? "review" : inspection.status,
+      observations: inspection.observations.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              ...patch,
+              ...(invalidate
+                ? {
+                    suggestion: null,
+                    review: "pending" as const,
+                    verifiedText: "",
+                    reviewedAt: null,
+                  }
+                : {}),
+            }
+          : o,
+      ),
+    });
+  }
+  function open(inspection: Inspection) {
+    currentRef.current = inspection;
+    setCurrent(inspection);
+    setSelected(inspection.observations[0]?.id || null);
+    setPage("capture");
+    setMessage("");
+  }
+  function create(synthetic = false) {
+    const inspection = synthetic
+      ? syntheticInspection(randomUUID)
+      : newInspection(randomUUID(), org);
+    inspection.organisationId = org;
+    open(inspection);
+    save(inspection);
+  }
+  function addObservation() {
+    const i = currentRef.current;
+    if (!i) return;
+    const last =
+      i.observations.find((o) => o.id === selected) || i.observations.at(-1);
+    const o = newObservation(
+      randomUUID(),
+      last
+        ? { area: last.area, room: last.room, asset: last.asset }
+        : undefined,
+    );
+    save({ ...i, status: "capturing", observations: [...i.observations, o] });
+    setSelected(o.id);
+  }
+  async function captureLocation(): Promise<EvidenceLocation | null> {
+    try {
+      const p = await Location.requestForegroundPermissionsAsync();
+      if (!p.granted) return null;
+      const result = await Promise.race([
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
+      ]);
+      return result
+        ? {
+            latitude: result.coords.latitude,
+            longitude: result.coords.longitude,
+            accuracy: result.coords.accuracy,
+          }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  async function capturePhoto(
+    photo: { uri: string; width: number; height: number },
+    timestamp: string,
+  ) {
+    const target = observation?.id;
+    if (!target) throw new Error("Choose an observation first.");
+    const id = randomUUID();
+    const originalUri = await retainFile(photo.uri, id, "jpg");
+    const aiUri = await resizePhoto(originalUri, id, photo.width, photo.height);
+    const location = await captureLocation();
+    const evidence: Evidence = {
+      id,
+      kind: "photo",
+      originalUri,
+      aiUri,
+      width: photo.width,
+      height: photo.height,
+      capturedAt: timestamp,
+      location,
+      durationSeconds: 0,
+      mimeType: "image/jpeg",
+      originalPath: null,
+      aiPath: null,
+      sha256: await sha256(await readBytes(originalUri)),
+      synthetic: false,
+    };
+    const o = currentRef.current?.observations.find((x) => x.id === target);
+    if (!o) throw new Error("Observation was closed.");
+    updateObservation(target, { evidence: [...o.evidence, evidence] }, true);
+    await flushWrites();
+    setMessage(
+      location
+        ? "Original and AI copy saved. Location includes the device-reported accuracy."
+        : "Original and AI copy saved. Location unavailable for this photograph.",
+    );
+  }
+  async function startRecording() {
+    if (!observation || !current) return;
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted)
+        throw new Error("Microphone access was not granted.");
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await recorder.prepareToRecordAsync();
+      recordingTarget.current = {
+        inspectionId: current.id,
+        observationId: observation.id,
+        timestamp: new Date().toISOString(),
+      };
+      recorder.record();
+    } catch (e) {
+      errorMessage(e);
+    }
+  }
+  async function stopRecording() {
+    const target = recordingTarget.current;
+    if (!target) return;
+    setBusy(true);
+    try {
+      const seconds = recorder.currentTime;
+      await recorder.stop();
+      if (!recorder.uri) throw new Error("Recording did not return a file.");
+      const id = randomUUID();
+      const webm = Platform.OS === "web";
+      const uri = await retainFile(recorder.uri, id, webm ? "webm" : "m4a");
+      const o = currentRef.current?.observations.find(
+        (x) => x.id === target.observationId,
+      );
+      if (!o || currentRef.current?.id !== target.inspectionId)
+        throw new Error("Recording target changed.");
+      const ev: Evidence = {
+        id,
+        kind: "audio",
+        originalUri: uri,
+        aiUri: null,
+        capturedAt: target.timestamp,
+        location: null,
+        durationSeconds: seconds,
+        mimeType: webm ? "audio/webm" : "audio/mp4",
+        originalPath: null,
+        aiPath: null,
+        sha256: await sha256(await readBytes(uri)),
+        width: 0,
+        height: 0,
+        synthetic: false,
+      };
+      updateObservation(o.id, { evidence: [...o.evidence, ev] }, true);
+      await flushWrites();
+      recordingTarget.current = null;
+      setMessage(
+        "Voice note saved locally. Transcription runs only when you request processing.",
+      );
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function sync(id?: string) {
+    if (!store || !supabase) {
+      setMessage(
+        "Mock mode saves locally. Configure Supabase to enable secure synchronisation.",
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      await flushWrites();
+      const transport = supabaseTransport(supabase, readBytes, sha256);
+      const pending = (await store.list()).filter(
+        (r) => r.dirty && (!id || r.document.id === id),
+      );
+      for (const r of pending)
+        await syncInspection(store, r.document.id, transport);
+      const { data, error } = await supabase
+        .from("inspections")
+        .select("document,revision")
+        .eq("organisation_id", org)
+        .order("updated_at", { ascending: false });
+      if (error) throw error;
+      for (const row of data || []) {
+        const local = await store.get(row.document.id);
+        if (local?.dirty) continue;
+        for (const ev of (row.document as Inspection).observations.flatMap(
+          (o) => o.evidence,
+        )) {
+          if (ev.synthetic) continue;
+          const existing = local?.document.observations
+            .flatMap((o) => o.evidence)
+            .find((e) => e.id === ev.id);
+          ev.originalUri = existing?.originalUri || "";
+          ev.aiUri = existing?.aiUri || null;
+          for (const variant of ["original", "ai"] as const) {
+            const path = variant === "original" ? ev.originalPath : ev.aiPath;
+            if (!path || (variant === "original" ? ev.originalUri : ev.aiUri))
+              continue;
+            const { data: file, error: downloadError } = await supabase.storage
+              .from("inspection-evidence")
+              .download(path);
+            if (downloadError || !file)
+              throw new Error(
+                "Historical evidence could not be downloaded. Retry synchronisation.",
+              );
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            if (variant === "original" && (await sha256(bytes)) !== ev.sha256)
+              throw new Error("Downloaded evidence checksum mismatch.");
+            const uri = await writeBytes(
+              bytes,
+              `${ev.id}-${variant}`,
+              ev.kind === "photo"
+                ? "jpg"
+                : ev.mimeType.includes("webm")
+                  ? "webm"
+                  : "m4a",
+            );
+            if (variant === "original") ev.originalUri = uri;
+            else ev.aiUri = uri;
+          }
+        }
+        await store.importRemote(row.document, row.revision);
+      }
+      const next = await store.list();
+      setRecords(next);
+      const updated = next.find(
+        (r) => r.document.id === currentRef.current?.id,
+      );
+      if (updated) {
+        setCurrent(updated.document);
+        currentRef.current = updated.document;
+      }
+      setMessage("Synchronisation complete. No AI processing was requested.");
+    } catch (e) {
+      errorMessage(e);
+      setRecords(await store.list());
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function processInspection(targetId?: string, regenerate = false) {
+    if (!currentRef.current || !store) return;
+    let snapshot = currentRef.current;
+    if (snapshot.status === "capturing") {
+      setMessage("Finish the inspection before processing.");
+      return;
+    }
+    if (regenerate && targetId) {
+      snapshot = {
+        ...snapshot,
+        observations: snapshot.observations.map((o) =>
+          o.id === targetId ? { ...o, generation: o.generation + 1 } : o,
+        ),
+      };
+      save(snapshot);
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      await flushWrites();
+      snapshot = currentRef.current!;
+      if (!liveMode) {
+        const observations = snapshot.observations.map((o) =>
+          !targetId || o.id === targetId
+            ? {
+                ...o,
+                suggestion: mockSuggestion(o),
+                transcript: o.evidence.some((e) => e.kind === "audio")
+                  ? "[Mock mode: no speech recognition performed]"
+                  : "",
+                review: "pending" as const,
+                reviewedAt: null,
+                verifiedText: "",
+              }
+            : o,
+        );
+        save({
+          ...snapshot,
+          observations,
+          status: "review",
+          reportSummary: snapshot.reportSummary || draftSummary(snapshot),
+        });
+        setMessage(
+          "Mock draft ready · $0 API spend. Photos and speech were not analysed.",
+        );
+      } else {
+        await syncInspection(
+          store,
+          snapshot.id,
+          supabaseTransport(supabase!, readBytes, sha256),
+        );
+        const result = await apiRequest("/process", org, {
+          method: "POST",
+          body: JSON.stringify({
+            organisationId: org,
+            inspectionId: snapshot.id,
+            ...(targetId ? { observationId: targetId } : {}),
+          }),
+        });
+        if (currentRef.current?.updatedAt !== snapshot.updatedAt)
+          throw new Error(
+            "Inspection changed during processing. Cached results are available on the next processing request.",
+          );
+        save({
+          ...snapshot,
+          status: "review",
+          reportSummary: snapshot.reportSummary || draftSummary(snapshot),
+          observations: snapshot.observations.map((o) => {
+            const r = result.results.find((r: any) => r.observationId === o.id);
+            return r
+              ? {
+                  ...o,
+                  suggestion: r.suggestion,
+                  transcript: r.transcript,
+                  review: "pending",
+                  verifiedText: "",
+                  reviewedAt: null,
+                }
+              : o;
+          }),
+        });
+        setMessage(
+          result.failure
+            ? `Partial draft saved. ${result.failure.message}`
+            : "AI suggestions ready for inspector review. Usage recorded by the backend.",
+        );
+      }
+      await flushWrites();
+      setPage("report");
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function signIn() {
+    if (!supabase) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) throw error;
+      setPassword("");
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const nav = [
+    { id: "inspections", label: "Inspections", icon: "▦" },
+    ...(current
+      ? [
+          { id: "capture", label: "Field capture", icon: "⊕" },
+          { id: "report", label: "Report review", icon: "≡" },
+        ]
+      : []),
+    ...(admin ? [{ id: "admin", label: "AI expenditure", icon: "◴" }] : []),
+  ];
+  if (liveMode && !userId)
+    return (
+      <SafeAreaView style={appStyles.login}>
+        <View style={[styles.card, { width: "100%", maxWidth: 460 }]}>
+          <Text style={appStyles.brand}>IMPULSE / INSPECT</Text>
+          <Text style={styles.h1}>Your field workspace.</Text>
+          <Text style={styles.body}>
+            Sign in with your organisation account.
+          </Text>
+          <Field
+            label="Email"
+            value={email}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            onChangeText={setEmail}
+          />
+          <Field
+            label="Password"
+            value={password}
+            secureTextEntry
+            onChangeText={setPassword}
+          />
+          <Button
+            title="Sign in"
+            onPress={() => void signIn()}
+            disabled={busy}
+          />
+          <Text accessibilityRole="alert" style={styles.body}>
+            {message}
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  return (
+    <SafeAreaView style={appStyles.root}>
+      <StatusBar style="dark" />
+      {wide && (
+        <View style={appStyles.sidebar}>
+          <Text style={appStyles.brand}>
+            IMPULSE<Text style={{ color: "#84B6A6" }}> /</Text>
+          </Text>
+          <Text style={appStyles.wordmark}>inspect</Text>
+          <Text style={appStyles.sideLabel}>FIELD WORKSPACE</Text>
+          {nav.map((n) => (
+            <Pressable
+              key={n.id}
+              disabled={busy || recording.isRecording}
+              accessibilityRole="tab"
+              accessibilityLabel={n.label}
+              accessibilityState={{ selected: page === n.id }}
+              onPress={() => setPage(n.id as typeof page)}
+              style={[
+                appStyles.nav,
+                page === n.id && { backgroundColor: "#E5EEE5" },
+              ]}
+            >
+              <Text style={{ fontSize: 21, color: colors.green }}>
+                {n.icon}
+              </Text>
+              <Text
+                style={{
+                  fontWeight: page === n.id ? "700" : "500",
+                  color: colors.ink,
+                }}
+              >
+                {n.label}
+              </Text>
+            </Pressable>
+          ))}
+          <View style={{ flex: 1 }} />
+          <View style={appStyles.sideNote}>
+            <Text style={styles.label}>Built for the field.</Text>
+            <Text style={styles.body}>
+              Capture now. Review with confidence.
+            </Text>
+            <Badge>{liveMode ? "SECURE WORKSPACE" : "LOCAL MOCK MODE"}</Badge>
+          </View>
+          <Text style={[styles.body, { fontSize: 11 }]}>
+            IMPULSE ENGINEERING · V0.1
+          </Text>
+        </View>
+      )}
+      <View style={{ flex: 1 }}>
+        <View style={appStyles.topbar}>
+          <View>
+            <Text style={styles.label}>
+              {wide ? "WORKSPACE  /  " : "IMPULSE INSPECT  /  "}
+              {page === "admin" ? "ADMINISTRATION" : "INSPECTIONS"}
+            </Text>
+            <Text style={[styles.body, { fontSize: 12 }]}>{saveState}</Text>
+          </View>
+          <Badge amber={!liveMode}>
+            {liveMode ? "SUPABASE" : "MOCK · NO API SPEND"}
+          </Badge>
+        </View>
+        {!wide && (
+          <ScrollView
+            horizontal
+            style={{ flexGrow: 0, backgroundColor: "#FFF" }}
+            contentContainerStyle={{ padding: 12, gap: 8 }}
+          >
+            {nav.map((n) => (
+              <Button
+                key={n.id}
+                title={n.label}
+                secondary={page !== n.id}
+                disabled={busy || recording.isRecording}
+                onPress={() => setPage(n.id as typeof page)}
+              />
+            ))}
+          </ScrollView>
+        )}
+        <ScrollView
+          contentContainerStyle={{
+            padding: wide ? 36 : 18,
+            gap: 24,
+            maxWidth: 1240,
+            width: "100%",
+            alignSelf: "center",
+            paddingBottom: 70,
+          }}
+          keyboardShouldPersistTaps="handled"
+        >
+          {!!message && (
+            <View accessibilityRole="alert" style={appStyles.notice}>
+              <Text style={[styles.body, { color: colors.ink }]}>
+                {message}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss message"
+                onPress={() => setMessage("")}
+              >
+                <Text style={styles.label}>Dismiss</Text>
+              </Pressable>
+            </View>
+          )}
+          {liveMode && (
+            <View style={styles.row}>
+              {memberships.map((m) => (
+                <Button
+                  key={m.organisation_id}
+                  title={`Organisation ${m.organisation_id.slice(0, 8)}`}
+                  secondary={org !== m.organisation_id}
+                  disabled={busy || recording.isRecording}
+                  onPress={() => setOrg(m.organisation_id)}
+                />
+              ))}
+              <Button
+                title="Sign out"
+                secondary
+                disabled={busy || recording.isRecording}
+                onPress={() => void supabase?.auth.signOut()}
+              />
+              {!memberships.length && (
+                <Text style={styles.body}>
+                  Your administrator must provision organisation membership
+                  before syncing.
+                </Text>
+              )}
+            </View>
+          )}
+          {page === "inspections" && (
+            <>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <View style={{ gap: 7 }}>
+                  <Text style={styles.h1}>Every detail. Captured.</Text>
+                  <Text style={styles.body}>
+                    Your inspections, evidence and reports in one place.
+                  </Text>
+                </View>
+                <Button
+                  title="＋ New inspection"
+                  disabled={!store || busy || !editor}
+                  onPress={() => create()}
+                />
+              </View>
+              <View style={styles.row}>
+                {[
+                  ["Inspections", records.length],
+                  [
+                    "In the field",
+                    records.filter((r) => r.document.status === "capturing")
+                      .length,
+                  ],
+                  [
+                    "Awaiting review",
+                    records.filter((r) => r.document.status === "review")
+                      .length,
+                  ],
+                  [
+                    "On upload queue",
+                    liveMode ? records.filter((r) => r.dirty).length : 0,
+                  ],
+                ].map(([label, value], index) => (
+                  <View
+                    key={label}
+                    style={[
+                      styles.card,
+                      { flex: 1, minWidth: 140, padding: 20 },
+                    ]}
+                  >
+                    <Text style={styles.label}>{label}</Text>
+                    <Text
+                      style={[
+                        styles.h1,
+                        index === 1 && { color: colors.orange },
+                      ]}
+                    >
+                      {value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              <View style={appStyles.hero}>
+                <View style={{ flex: 1, gap: 12, minWidth: 220 }}>
+                  <Badge>OFFLINE FIRST. EVIDENCE ALWAYS.</Badge>
+                  <Text style={[styles.h2, { fontSize: 27 }]}>
+                    Less paperwork.{"\n"}More perspective.
+                  </Text>
+                  <Text style={styles.body}>
+                    Keep original photographs, voice notes and location
+                    together. You decide when AI processing begins.
+                  </Text>
+                  <View style={styles.row}>
+                    <Button
+                      title="Try a synthetic inspection ↗"
+                      onPress={() => create(true)}
+                      disabled={!store || !editor}
+                      secondary
+                    />
+                    <Button
+                      title="Synchronise queue"
+                      onPress={() => void sync()}
+                      disabled={busy || !store || !editor}
+                      secondary
+                    />
+                  </View>
+                </View>
+                <View style={appStyles.heroGraphic}>
+                  <View style={appStyles.graphicInner}>
+                    <Text style={{ fontSize: 70, color: "#A6CBB9" }}>⌖</Text>
+                    <Text style={styles.label}>CAPTURE → REVIEW → REPORT</Text>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.card}>
+                <View style={[styles.row, { justifyContent: "space-between" }]}>
+                  <Text style={styles.h2}>Inspection register</Text>
+                  <View style={{ width: wide ? 300 : "100%" }}>
+                    <Field
+                      label="Search inspections"
+                      value={search}
+                      placeholder="Customer, site or inspection type"
+                      onChangeText={setSearch}
+                    />
+                  </View>
+                </View>
+                {!records.length && (
+                  <View style={{ paddingVertical: 40, gap: 10 }}>
+                    <Text style={styles.h2}>
+                      Your next inspection starts here.
+                    </Text>
+                    <Text style={styles.body}>
+                      Start a new inspection or explore the workflow with
+                      clearly labelled synthetic evidence.
+                    </Text>
+                  </View>
+                )}
+                {records
+                  .filter((r) =>
+                    `${r.document.site} ${r.document.customer} ${r.document.template}`
+                      .toLowerCase()
+                      .includes(search.toLowerCase()),
+                  )
+                  .map((r) => (
+                    <Pressable
+                      key={r.document.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${r.document.site || "Untitled inspection"}`}
+                      onPress={() => open(r.document)}
+                      style={appStyles.registerRow}
+                    >
+                      <View style={appStyles.registerIcon}>
+                        <Text style={{ fontSize: 24, color: colors.green }}>
+                          ▤
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1, gap: 5 }}>
+                        <Text style={[styles.h2, { fontSize: 16 }]}>
+                          {r.document.site || "Untitled inspection"}
+                        </Text>
+                        <Text style={[styles.body, { fontSize: 12 }]}>
+                          {r.document.customer || "Customer not entered"} ·{" "}
+                          {r.document.observations.length} observations ·{" "}
+                          {new Date(r.document.createdAt).toLocaleDateString()}
+                        </Text>
+                        {r.error && (
+                          <Text style={{ color: "#A34420" }}>{r.error}</Text>
+                        )}
+                      </View>
+                      <View style={{ gap: 6 }}>
+                        <Badge amber={r.document.status !== "approved"}>
+                          {r.document.status.toUpperCase()}
+                        </Badge>
+                        {r.document.synthetic && <Badge>SYNTHETIC</Badge>}
+                        {liveMode && (
+                          <Text style={{ color: colors.muted, fontSize: 10 }}>
+                            {r.dirty
+                              ? `Queued · ${r.attempts} retries`
+                              : "Synchronised"}
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={styles.h2}>↗</Text>
+                    </Pressable>
+                  ))}
+              </View>
+            </>
+          )}
+          {page === "capture" && current && (
+            <>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <View>
+                  <Text style={styles.h1}>
+                    {current.site || "New inspection"}
+                  </Text>
+                  <Text style={styles.body}>
+                    Capture the evidence. Keep the context.
+                  </Text>
+                </View>
+                <Badge>{current.status.toUpperCase()}</Badge>
+              </View>
+              <View style={styles.card}>
+                <View style={styles.row}>
+                  <Field
+                    label="Customer"
+                    value={current.customer}
+                    editable={editor && !busy}
+                    onChangeText={(customer) => updateInspection({ customer })}
+                  />
+                  <Field
+                    label="Site / address"
+                    value={current.site}
+                    editable={editor && !busy}
+                    onChangeText={(site) => updateInspection({ site })}
+                  />
+                </View>
+                <Text style={styles.label}>INSPECTION TEMPLATE</Text>
+                <View style={styles.row}>
+                  {availableTemplates.map((t) => (
+                    <Button
+                      key={t.id}
+                      title={t.name}
+                      secondary={current.template !== t.id}
+                      disabled={!editor || busy}
+                      onPress={() =>
+                        updateInspection({
+                          template: t.id,
+                          templateConfiguration: {
+                            name: t.name,
+                            brand:
+                              t.configuration?.brand || "IMPULSE ENGINEERING",
+                            reportTitle:
+                              t.configuration?.reportTitle ||
+                              "Inspection report",
+                          },
+                        })
+                      }
+                    />
+                  ))}
+                </View>
+                <Field
+                  label="Description · keyboard dictation supported"
+                  value={current.description}
+                  multiline
+                  editable={editor && !busy}
+                  onChangeText={(description) =>
+                    updateInspection({ description })
+                  }
+                />
+              </View>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <Text style={styles.h2}>
+                  Observations{" "}
+                  <Text style={{ color: colors.muted }}>
+                    {" "}
+                    / {current.observations.length}
+                  </Text>
+                </Text>
+                <Button
+                  title="＋ Add observation"
+                  onPress={addObservation}
+                  disabled={!editor || busy || recording.isRecording}
+                  secondary
+                />
+              </View>
+              <View style={styles.row}>
+                {current.observations.map((o, index) => (
+                  <Button
+                    key={o.id}
+                    title={`${String(index + 1).padStart(2, "0")} · ${o.asset || o.area || "Observation"}`}
+                    secondary={selected !== o.id}
+                    disabled={recording.isRecording || busy}
+                    onPress={() => setSelected(o.id)}
+                  />
+                ))}
+              </View>
+              {observation ? (
+                <View style={styles.card}>
+                  <View style={styles.row}>
+                    <Field
+                      label="Area · persists until changed"
+                      value={observation.area}
+                      editable={editor && !busy}
+                      onChangeText={(area) =>
+                        updateObservation(observation.id, { area }, true)
+                      }
+                    />
+                    <Field
+                      label="Room"
+                      value={observation.room}
+                      editable={editor && !busy}
+                      onChangeText={(room) =>
+                        updateObservation(observation.id, { room }, true)
+                      }
+                    />
+                    <Field
+                      label="Asset"
+                      value={observation.asset}
+                      editable={editor && !busy}
+                      onChangeText={(asset) =>
+                        updateObservation(observation.id, { asset }, true)
+                      }
+                    />
+                  </View>
+                  <Field
+                    label="Inspector observation · optional"
+                    value={observation.text}
+                    multiline
+                    placeholder="Describe only what you observed…"
+                    editable={editor && !busy}
+                    onChangeText={(text) =>
+                      updateObservation(observation.id, { text }, true)
+                    }
+                  />
+                  <View style={styles.row}>
+                    <Button
+                      title="◎ Take photograph"
+                      onPress={() => setCamera(true)}
+                      disabled={!editor || busy || recording.isRecording}
+                    />
+                    <Button
+                      title={
+                        recording.isRecording
+                          ? `■ Stop recording · ${Math.floor(recording.durationMillis / 1000)}s`
+                          : "♫ Record voice note"
+                      }
+                      onPress={() =>
+                        void (recording.isRecording
+                          ? stopRecording()
+                          : startRecording())
+                      }
+                      disabled={!editor || busy}
+                      secondary
+                    />
+                  </View>
+                  <Text style={[styles.body, { fontSize: 12 }]}>
+                    Multiple photographs can support one observation. Original
+                    files are retained separately from smaller AI copies. No
+                    background AI calls.
+                  </Text>
+                  <View style={styles.row}>
+                    {observation.evidence.map((ev) => (
+                      <View
+                        key={ev.id}
+                        style={[
+                          appStyles.evidence,
+                          { width: wide ? 220 : "100%" },
+                        ]}
+                      >
+                        {ev.kind === "photo" ? (
+                          ev.synthetic ? (
+                            <View style={appStyles.syntheticPhoto}>
+                              <Text style={{ fontSize: 50, color: "#6D9688" }}>
+                                ▧
+                              </Text>
+                              <Text style={styles.label}>
+                                SYNTHETIC EVIDENCE
+                              </Text>
+                              <Text style={[styles.body, { fontSize: 11 }]}>
+                                No real photograph
+                              </Text>
+                            </View>
+                          ) : (
+                            <Image
+                              source={{ uri: ev.aiUri || ev.originalUri }}
+                              style={{ height: 155, borderRadius: 8 }}
+                              accessibilityLabel="Captured inspection evidence"
+                            />
+                          )
+                        ) : (
+                          <>
+                            <Text style={styles.h2}>♫ Voice note</Text>
+                            <Text style={styles.body}>
+                              {ev.durationSeconds.toFixed(1)} seconds
+                            </Text>
+                            <AudioEvidence uri={ev.originalUri} />
+                          </>
+                        )}
+                        <Text style={[styles.body, { fontSize: 10 }]}>
+                          {new Date(ev.capturedAt).toLocaleString()}
+                        </Text>
+                        <Text style={[styles.body, { fontSize: 10 }]}>
+                          {ev.location
+                            ? `${ev.location.latitude.toFixed(5)}, ${ev.location.longitude.toFixed(5)} · ±${ev.location.accuracy?.toFixed(0) ?? "?"} m`
+                            : "Location unavailable"}
+                        </Text>
+                        <Text selectable style={[styles.body, { fontSize: 9 }]}>
+                          Evidence {ev.id}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.card}>
+                  <Text style={styles.body}>
+                    Add your first observation, then attach photographs, text or
+                    a voice note.
+                  </Text>
+                </View>
+              )}
+              <View style={styles.row}>
+                <Button
+                  title="Finish inspection"
+                  disabled={
+                    !editor ||
+                    busy ||
+                    recording.isRecording ||
+                    !current.observations.length
+                  }
+                  onPress={() => {
+                    updateInspection({ status: "finished" });
+                    setMessage(
+                      "Inspection finished and saved locally. Synchronisation and AI processing are separate actions.",
+                    );
+                  }}
+                />
+                <Button
+                  title="Synchronise inspection"
+                  disabled={!editor || busy || recording.isRecording}
+                  onPress={() => void sync(current.id)}
+                  secondary
+                />
+                <Button
+                  title={
+                    liveMode
+                      ? "Request AI processing"
+                      : "Generate mock draft · $0"
+                  }
+                  onPress={() => void processInspection()}
+                  disabled={
+                    !editor ||
+                    busy ||
+                    recording.isRecording ||
+                    current.status === "capturing"
+                  }
+                  secondary
+                />
+                <Button
+                  title="Edit report manually"
+                  onPress={() => setPage("report")}
+                  disabled={busy || recording.isRecording}
+                  secondary
+                />
+              </View>
+            </>
+          )}
+          {page === "report" && current && (
+            <>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <View>
+                  <Text style={styles.h1}>Review with confidence.</Text>
+                  <Text style={styles.body}>
+                    {current.site || "Untitled inspection"} ·{" "}
+                    {current.observations.length} observations
+                  </Text>
+                </View>
+                <Button
+                  title="Export branded PDF ↗"
+                  disabled={busy || !store}
+                  onPress={() => {
+                    void (async () => {
+                      setBusy(true);
+                      try {
+                        await flushWrites();
+                        await exportReport(currentRef.current!);
+                      } catch (e) {
+                        errorMessage(e);
+                      } finally {
+                        setBusy(false);
+                      }
+                    })();
+                  }}
+                />
+              </View>
+              <View style={appStyles.notice}>
+                <Text style={styles.body}>
+                  AI categories, image usability checks and transcripts are
+                  suggestions. Only findings explicitly approved by an inspector
+                  are marked verified. Report editing and PDF export make no AI
+                  calls.
+                </Text>
+              </View>
+              <View style={styles.card}>
+                <View style={styles.row}>
+                  <Field
+                    label="Report brand"
+                    value={current.templateConfiguration.brand}
+                    editable={editor && !busy}
+                    onChangeText={(brand) =>
+                      updateInspection({
+                        templateConfiguration: {
+                          ...current.templateConfiguration,
+                          brand,
+                        },
+                        status: "review",
+                      })
+                    }
+                  />
+                  <Field
+                    label="Report title"
+                    value={current.templateConfiguration.reportTitle}
+                    editable={editor && !busy}
+                    onChangeText={(reportTitle) =>
+                      updateInspection({
+                        templateConfiguration: {
+                          ...current.templateConfiguration,
+                          reportTitle,
+                        },
+                        status: "review",
+                      })
+                    }
+                  />
+                </View>
+                <Field
+                  label="Inspector report summary · editable"
+                  multiline
+                  value={current.reportSummary}
+                  editable={editor && !busy}
+                  onChangeText={(reportSummary) =>
+                    updateInspection({ reportSummary, status: "review" })
+                  }
+                />
+              </View>
+              {current.observations.map((o, index) => (
+                <View key={o.id} style={styles.card}>
+                  <View
+                    style={[styles.row, { justifyContent: "space-between" }]}
+                  >
+                    <Text style={styles.h2}>
+                      {String(index + 1).padStart(2, "0")} /{" "}
+                      {[o.area, o.room, o.asset].filter(Boolean).join(" · ") ||
+                        "Observation"}
+                    </Text>
+                    <Badge amber={o.review !== "approved"}>
+                      {o.review === "approved"
+                        ? "INSPECTOR VERIFIED"
+                        : o.review === "rejected"
+                          ? "SUGGESTION REJECTED"
+                          : "REVIEW REQUIRED"}
+                    </Badge>
+                  </View>
+                  <Text style={styles.label}>
+                    ORIGINAL INSPECTOR OBSERVATION
+                  </Text>
+                  <Text style={styles.body}>
+                    {o.text ||
+                      "No text entered. Review evidence and enter a verified observation below."}
+                  </Text>
+                  {o.suggestion && (
+                    <View style={appStyles.suggestion}>
+                      <Badge amber>AI SUGGESTION · UNVERIFIED</Badge>
+                      <Text style={styles.body}>
+                        Suggested category: {o.suggestion.category}
+                      </Text>
+                      {o.suggestion.evidenceChecks.map((c) => (
+                        <Text
+                          key={c.evidenceId}
+                          style={[styles.body, { fontSize: 12 }]}
+                        >
+                          Photo {c.evidenceId.slice(0, 8)} · visibility:{" "}
+                          {c.visibility}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                  {!!o.transcript && (
+                    <View style={appStyles.suggestion}>
+                      <Text style={styles.label}>
+                        AI TRANSCRIPT · UNVERIFIED
+                      </Text>
+                      <Text style={styles.body}>{o.transcript}</Text>
+                    </View>
+                  )}
+                  <Field
+                    label="Inspector-verified finding · manually editable"
+                    value={o.verifiedText}
+                    multiline
+                    editable={editor && !busy}
+                    placeholder="Review the original evidence, then write or edit the finding…"
+                    onChangeText={(verifiedText) =>
+                      updateObservation(o.id, {
+                        verifiedText,
+                        review: "pending",
+                        reviewedAt: null,
+                      })
+                    }
+                  />
+                  <View style={styles.row}>
+                    <Button
+                      title="Approve finding"
+                      disabled={!editor || busy || !o.verifiedText.trim()}
+                      onPress={() => {
+                        try {
+                          updateObservation(
+                            o.id,
+                            reviewObservation(o, "approved", o.verifiedText),
+                          );
+                        } catch (e) {
+                          errorMessage(e);
+                        }
+                      }}
+                    />
+                    <Button
+                      title="Use inspector text"
+                      disabled={!editor || busy || !o.text}
+                      secondary
+                      onPress={() =>
+                        updateObservation(o.id, {
+                          verifiedText: o.text,
+                          review: "pending",
+                        })
+                      }
+                    />
+                    <Button
+                      title="Reject AI suggestion"
+                      disabled={!editor || busy}
+                      secondary
+                      onPress={() =>
+                        updateObservation(
+                          o.id,
+                          reviewObservation(o, "rejected", ""),
+                        )
+                      }
+                    />
+                    <Button
+                      title="Regenerate this suggestion"
+                      secondary
+                      disabled={
+                        !editor || busy || current.status === "capturing"
+                      }
+                      onPress={() => void processInspection(o.id, true)}
+                    />
+                  </View>
+                  <Text style={[styles.body, { fontSize: 11 }]}>
+                    {o.evidence.length} evidence reference(s) retained ·
+                    generation {o.generation + 1}
+                    {o.reviewedAt
+                      ? ` · reviewed ${new Date(o.reviewedAt).toLocaleString()}`
+                      : ""}
+                  </Text>
+                </View>
+              ))}
+              <View style={styles.row}>
+                <Button
+                  title="Mark report reviewed"
+                  disabled={
+                    !editor ||
+                    busy ||
+                    !current.observations.length ||
+                    current.observations.some((o) => o.review === "pending")
+                  }
+                  onPress={() => updateInspection({ status: "approved" })}
+                />
+                <Button
+                  title={
+                    liveMode ? "Request AI draft" : "Request mock draft · $0"
+                  }
+                  disabled={!editor || busy || current.status === "capturing"}
+                  secondary
+                  onPress={() => void processInspection()}
+                />
+              </View>
+            </>
+          )}
+          {page === "admin" && admin && (
+            <Admin organisationId={org} onError={setMessage} />
+          )}
+        </ScrollView>
+      </View>
+      {camera && (
+        <CaptureCamera
+          onCapture={capturePhoto}
+          onClose={() => setCamera(false)}
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Workspace />
+    </SafeAreaProvider>
+  );
+}
+const appStyles = StyleSheet.create({
+  root: { flex: 1, flexDirection: "row", backgroundColor: colors.cream },
+  login: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: colors.cream,
+    padding: 24,
+  },
+  sidebar: {
+    width: 235,
+    backgroundColor: "#FDFEF9",
+    borderRightWidth: 1,
+    borderRightColor: colors.line,
+    padding: 24,
+    gap: 8,
+  },
+  brand: {
+    color: colors.ink,
+    fontSize: 23,
+    fontWeight: "800",
+    letterSpacing: 3,
+    marginTop: 14,
+  },
+  wordmark: {
+    color: colors.green,
+    fontSize: 29,
+    fontWeight: "400",
+    letterSpacing: -1,
+    marginBottom: 45,
+  },
+  sideLabel: {
+    color: colors.muted,
+    fontSize: 9,
+    fontWeight: "700",
+    letterSpacing: 1.6,
+    marginBottom: 12,
+  },
+  nav: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 14,
+    borderRadius: 9,
+  },
+  sideNote: {
+    borderTopColor: colors.line,
+    borderTopWidth: 1,
+    paddingVertical: 20,
+    gap: 10,
+  },
+  topbar: {
+    paddingHorizontal: 28,
+    paddingVertical: 18,
+    backgroundColor: "#FDFEF9",
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  notice: {
+    backgroundColor: "#EAF0E4",
+    borderColor: "#D0DFCC",
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    gap: 10,
+  },
+  hero: {
+    backgroundColor: "#E6EEE2",
+    borderRadius: 18,
+    padding: 28,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 24,
+    borderWidth: 1,
+    borderColor: "#D1DFCB",
+  },
+  heroGraphic: {
+    flex: 0.65,
+    minWidth: 180,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 200,
+  },
+  graphicInner: {
+    backgroundColor: "#DAE6D6",
+    borderWidth: 1,
+    borderColor: "#BCD0BB",
+    borderRadius: 100,
+    width: 205,
+    height: 205,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+  },
+  registerRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 15,
+    paddingVertical: 19,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+  },
+  registerIcon: {
+    height: 50,
+    width: 50,
+    borderRadius: 12,
+    backgroundColor: colors.pale,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  evidence: {
+    backgroundColor: "#F8FAF6",
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    gap: 6,
+  },
+  syntheticPhoto: {
+    backgroundColor: "#DFE9DC",
+    borderRadius: 8,
+    height: 155,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 7,
+  },
+  suggestion: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: "#FFF6E9",
+    gap: 10,
+  },
+});

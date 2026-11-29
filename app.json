@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Impulse Inspect",
+    "slug": "impulse-inspect",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "au.com.impulseengineering.inspect"
+    },
+    "android": {
+      "package": "au.com.impulseengineering.inspect"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Capture inspection evidence.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Record inspection evidence location and accuracy."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Record optional inspector voice notes."
+        }
+      ],
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-status-bar"
+    ],
+    "web": {
+      "bundler": "metro",
+      "name": "Impulse Inspect"
+    }
+  }
+}

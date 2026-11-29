@@ -1,0 +1,187 @@
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import { defaultSettings } from "../server/config";
+import { syntheticInspection } from "../src/synthetic";
+
+it("applies the migration and enforces organisation isolation, immutable evidence, revision checks and budget reservations in PostgreSQL", async () => {
+  const db = new PGlite();
+  try {
+    // Minimal Supabase-provided schemas/roles; the application migration is unmodified.
+    await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth; create table auth.users(id uuid primary key);
+      create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+      grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;
+      create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+      create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text); alter table storage.objects enable row level security;
+      create function storage.foldername(text) returns text[] language sql immutable as $$select (string_to_array($1,'/'))[1:array_length(string_to_array($1,'/'),1)-1]$$;
+      grant usage on schema storage to authenticated; grant select,insert,update,delete on storage.objects to authenticated;`);
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/202611290001_inspection_foundation.sql"),
+        "utf8",
+      ),
+    );
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/202611290002_reconciliation.sql"),
+        "utf8",
+      ),
+    );
+    await db.exec(readFileSync(resolve("supabase/seed.sql"), "utf8"));
+    const user = randomUUID(),
+      org = randomUUID(),
+      foreignOrg = randomUUID();
+    await db.query("insert into auth.users values($1)", [user]);
+    await db.query(
+      "insert into public.organisations(id,name) values($1,$2),($3,$4)",
+      [org, "Org A", foreignOrg, "Org B"],
+    );
+    await db.query("insert into public.organisation_members values($1,$2,$3)", [
+      org,
+      user,
+      "admin",
+    ]);
+    await db.query("insert into public.ai_settings values($1,$2)", [
+      org,
+      {
+        ...defaultSettings,
+        organisationBudgetUsd: 0.1,
+        inspectionBudgetUsd: 0.1,
+      },
+    ]);
+    const a = syntheticInspection(randomUUID);
+    a.organisationId = org;
+    const b = syntheticInspection(randomUUID);
+    b.organisationId = foreignOrg;
+    await db.query(
+      "insert into public.inspections(id,organisation_id,created_by,document) values($1,$2,$3,$4)",
+      [b.id, foreignOrg, user, b],
+    );
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [
+      user,
+    ]);
+    await db.exec("set role authenticated");
+    expect(
+      (await db.query("select public.save_inspection($1,0) as revision", [a]))
+        .rows,
+    ).toEqual([{ revision: 1 }]);
+    await expect(
+      db.query("select public.save_inspection($1,0)", [b]),
+    ).rejects.toThrow("access denied");
+    expect((await db.query("select id from public.inspections")).rows).toEqual([
+      { id: a.id },
+    ]);
+    await expect(
+      db.query("select public.save_inspection($1,0)", [a]),
+    ).rejects.toThrow("Sync conflict");
+    await expect(
+      db.query("select public.reserve_ai_job($1,$2,$3,$4)", [
+        "malicious",
+        org,
+        a.id,
+        0,
+      ]),
+    ).rejects.toThrow("permission denied");
+    await db.query(
+      "insert into storage.objects(bucket_id,name) values($1,$2)",
+      ["inspection-evidence", `${org}/${a.id}/${randomUUID()}/original.jpg`],
+    );
+    await expect(
+      db.query("insert into storage.objects(bucket_id,name) values($1,$2)", [
+        "inspection-evidence",
+        `${foreignOrg}/${b.id}/${randomUUID()}/original.jpg`,
+      ]),
+    ).rejects.toThrow("row-level security");
+    expect(
+      (
+        await db.query(
+          "update storage.objects set name='changed' returning name",
+        )
+      ).rows,
+    ).toHaveLength(0);
+    await db.exec("reset role");
+    const reserved = await db.query<{ result: any }>(
+      "select public.reserve_ai_job($1,$2,$3,$4) as result",
+      ["job-a", org, a.id, 0.08],
+    );
+    expect(reserved.rows[0]!.result.cached).toBe(false);
+    expect(
+      (
+        await db.query<{ result: any }>(
+          "select public.reserve_ai_job($1,$2,$3,$4) as result",
+          ["job-a", org, a.id, 0.08],
+        )
+      ).rows[0]!.result.cached,
+    ).toBe(true);
+    await expect(
+      db.query("select public.reserve_ai_job($1,$2,$3,$4)", [
+        "job-b",
+        org,
+        a.id,
+        0.03,
+      ]),
+    ).rejects.toThrow("Reconciliation required");
+    await db.query("select public.settle_ai_job($1,$2,$3,$4,$5)", [
+      "job-a",
+      "succeeded",
+      {},
+      {
+        inputTokens: 100,
+        outputTokens: 100,
+        audioSeconds: 0,
+        estimatedUsd: 0.08,
+      },
+      null,
+    ]);
+    await expect(
+      db.query("select public.reserve_ai_job($1,$2,$3,$4)", [
+        "job-c",
+        org,
+        a.id,
+        0.03,
+      ]),
+    ).rejects.toThrow("Spending limit");
+    await db.query("select public.reserve_ai_job($1,$2,$3,$4)", [
+      "uncertain-job",
+      org,
+      a.id,
+      0.01,
+    ]);
+    await db.query("select public.settle_ai_job($1,$2,$3,$4,$5)", [
+      "uncertain-job",
+      "uncertain",
+      null,
+      { inputTokens: 0, outputTokens: 0, audioSeconds: 0, estimatedUsd: 0 },
+      "Interrupted",
+    ]);
+    await db.query("select public.reconcile_ai_job($1,$2,$3)", [
+      "uncertain-job",
+      { inputTokens: 2, outputTokens: 1, audioSeconds: 0, estimatedUsd: 0.001 },
+      "Synthetic billing record verified by test operator",
+    ]);
+    expect(
+      (await db.query("select * from public.ai_reconciliations")).rows,
+    ).toHaveLength(1);
+    await db.exec("set role authenticated");
+    expect(
+      (await db.query("select key from public.ai_jobs")).rows,
+    ).toHaveLength(2);
+    await db.exec("reset role");
+    await db.query(
+      "update public.organisation_members set role=$1 where user_id=$2",
+      ["viewer", user],
+    );
+    await db.exec("set role authenticated");
+    expect(
+      (await db.query("select key from public.ai_jobs")).rows,
+    ).toHaveLength(0);
+    await expect(
+      db.query("select public.save_inspection($1,1)", [a]),
+    ).rejects.toThrow("access denied");
+  } finally {
+    await db.close();
+  }
+}, 30000);

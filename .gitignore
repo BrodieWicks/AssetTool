@@ -1,0 +1,15 @@
+node_modules/
+.expo/
+dist/
+dist-native/
+coverage/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+.DS_Store
+server-data/
+test-results/
+playwright-report/
