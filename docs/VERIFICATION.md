@@ -4,6 +4,8 @@ Implementation verified on 29 November 2026 using synthetic data, Node.js 24 on 
 
 Current local results: **33 automated tests and eight desktop/mobile browser tests pass**. Expo successfully exported production web bundles and Android/iOS Hermes bundles. Bundle compilation is not a native installation or hardware test. `npx expo install --check` reports compatible dependencies and `npm audit` reports zero advisories for the locked dependency tree.
 
+[GitHub Actions validation](https://github.com/BrodieWicks/AssetTool/actions/runs/46238786781) also passed on implementation commit `e69485b`: clean install, TypeScript, all automated tests, desktop/mobile browser tests and production web export on Ubuntu/Node 24.
+
 ## Verified
 
 | Boundary                        | Evidence                                                                                                                                                                 |
@@ -35,7 +37,7 @@ Run `npm run check` and `npm run test:e2e` for authoritative current results. Th
 - Actual OpenAI vision, transcription, model capability compatibility, billed token quantities, provider data retention and invoice-level accuracy. Adapter requests are tested with fake HTTP responses. Models/prices require explicit operator configuration and a capped live validation run.
 - Physical microphone recording and decoding of real M4A/WebM files. The audio capture path, server duration parsing and provider contract are implemented, but need device/media integration testing.
 - Native PDF creation/sharing/printing and long-report page breaks. Browser tests verify generated report HTML, escaping, provenance labels, original evidence references and export popup; they do not verify a physical print or device PDF pagination.
-- Hosted backend deployment, HTTPS, production backups, disaster recovery, performance/load tests, independent security review and remote CI execution. The GitHub Actions workflow is provided; remote results must be checked after it runs.
+- Hosted backend deployment, HTTPS, production backups, disaster recovery, performance/load tests and independent security review. Remote CI has passed as linked above; it uses synthetic data and no cloud credentials.
 
 ## Deliberate V1 limits
 
