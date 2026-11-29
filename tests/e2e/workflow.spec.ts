@@ -26,9 +26,15 @@ test("synthetic capture → explicit mock processing → inspector review → PD
   await expect(page.getByLabel("Customer", { exact: true })).toHaveValue(
     "Synthetic customer",
   );
+  await page
+    .getByRole("button", { name: "01 · Pump P-01", exact: true })
+    .click();
   await expect(
     page.getByText("SYNTHETIC EVIDENCE", { exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Save & Return", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Finish inspection", exact: true })
     .click();
@@ -109,14 +115,12 @@ test("offline text capture saves without processing; labels persist between obse
     .getByLabel("Inspector observation · optional")
     .fill("A manually captured observation.");
   await page
-    .getByRole("button", { name: "＋ Add observation", exact: true })
+    .getByRole("button", { name: "Save & Next Observation", exact: true })
     .click();
   await expect(page.getByLabel("Area · persists until changed")).toHaveValue(
     "Area A",
   );
-  await expect(page.getByLabel("Asset", { exact: true })).toHaveValue(
-    "Asset 1",
-  );
+  await expect(page.getByLabel("Asset", { exact: true })).toHaveValue("");
   await expect(
     page.getByText("All changes saved on this device", { exact: true }),
   ).toBeVisible();

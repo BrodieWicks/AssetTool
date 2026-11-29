@@ -62,3 +62,7 @@ All processing is requested explicitly. Finishing, saving, synchronising, editin
 The initial AI contract intentionally limits generation: AI can suggest a category and assess photograph usability, but factual finding text must exactly match the inspector's original text. Free-form AI defect descriptions, engineering measurements, condition ratings and compliance decisions are excluded. Summaries use a deterministic report scaffold. Audio transcripts are labelled unverified and need manual inspector review. Inspectors can author, edit, approve or reject findings independently of AI.
 
 Templates include general, industrial asset, residential property and construction defect inspections. Organisation administrators can configure organisation-specific templates in `inspection_templates`; report brand/title are snapshotted into each inspection and can be edited without AI. Custom report layout engines are a future extension.
+
+## Continuous mobile capture
+
+The workspace now has docked capture actions and a separate observation editor. See [mobile capture changes and device checklist](docs/MOBILE_CAPTURE.md).

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
-import { Modal, Text, View } from "react-native";
+import { Modal, Text, View, Image } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, styles } from "./components";
 export default function CaptureCamera({
   onCapture,
@@ -15,11 +16,19 @@ export default function CaptureCamera({
   const camera = useRef<CameraView>(null);
   const [permission, request] = useCameraPermissions();
   const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const [attached, setAttached] = useState(0);
+  const [thumbnail, setThumbnail] = useState("");
   const [error, setError] = useState("");
   return (
-    <Modal animationType="slide" onRequestClose={onClose}>
-      <View
-        style={{ flex: 1, backgroundColor: "#112D2A", padding: 22, gap: 18 }}
+    <Modal
+      animationType="slide"
+      onRequestClose={() => {
+        if (!lock.current) onClose();
+      }}
+    >
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: "#112D2A", padding: 18, gap: 12 }}
       >
         <Text style={[styles.h2, { color: "white", marginTop: 30 }]}>
           Capture original evidence
@@ -38,14 +47,37 @@ export default function CaptureCamera({
             <Button title="Allow camera" onPress={() => void request()} />
           </View>
         )}
-        {!!error && <Text style={{ color: "#FFD3B0" }}>{error}</Text>}
+        <View style={styles.row}>
+          {!!thumbnail && (
+            <Image
+              source={{ uri: thumbnail }}
+              style={{ width: 48, height: 48 }}
+              accessibilityLabel="Latest attached photograph"
+            />
+          )}
+          <Text accessibilityLiveRegion="polite" style={{ color: "white" }}>
+            {busy
+              ? "Saving photo on this device…"
+              : attached
+                ? "Photo attached · " + attached + " in this session"
+                : "Ready to capture"}
+          </Text>
+        </View>
+        {!!error && (
+          <Text accessibilityRole="alert" style={{ color: "#FFD3B0" }}>
+            {error}
+          </Text>
+        )}
         <View style={styles.row}>
           <Button
             title={busy ? "Saving evidence…" : "Take photograph"}
             disabled={busy || !permission?.granted}
             onPress={() => {
               void (async () => {
+                if (lock.current) return;
+                lock.current = true;
                 setBusy(true);
+                setError("");
                 try {
                   const timestamp = new Date().toISOString();
                   const photo = await camera.current?.takePictureAsync({
@@ -54,9 +86,12 @@ export default function CaptureCamera({
                   if (!photo)
                     throw new Error("Camera did not return an image.");
                   await onCapture(photo, timestamp);
+                  setAttached((n) => n + 1);
+                  setThumbnail(photo.uri);
                 } catch (e) {
                   setError(e instanceof Error ? e.message : "Capture failed.");
                 } finally {
+                  lock.current = false;
                   setBusy(false);
                 }
               })();
@@ -69,7 +104,7 @@ export default function CaptureCamera({
             disabled={busy}
           />
         </View>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

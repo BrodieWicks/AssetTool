@@ -22,11 +22,13 @@ export function Button({
   onPress,
   secondary = false,
   disabled = false,
+  large = false,
 }: {
   title: string;
   onPress: () => void;
   secondary?: boolean;
   disabled?: boolean;
+  large?: boolean;
 }) {
   return (
     <Pressable
@@ -36,6 +38,7 @@ export function Button({
       disabled={disabled}
       style={({ pressed }) => [
         styles.button,
+        { minHeight: large ? 60 : 48 },
         secondary && styles.secondary,
         { opacity: disabled ? 0.4 : pressed ? 0.75 : 1 },
       ]}

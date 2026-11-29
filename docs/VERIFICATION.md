@@ -2,7 +2,7 @@
 
 Implementation verified on 29 November 2026 using synthetic data, Node.js 24 on Windows, Expo SDK 58, Chromium, SQLite and embedded PostgreSQL. No paid AI request was sent and no cloud deployment was performed.
 
-Current local results: **33 automated tests and eight desktop/mobile browser tests pass**. Expo successfully exported production web bundles and Android/iOS Hermes bundles. Bundle compilation is not a native installation or hardware test. `npx expo install --check` reports compatible dependencies and `npm audit` reports zero advisories for the locked dependency tree.
+Current local results: **36 automated tests and 14 desktop/mobile browser tests pass** (see MOBILE_CAPTURE.md for the capture revision). Expo successfully exported production web bundles and Android/iOS Hermes bundles. Bundle compilation is not a native installation or hardware test. `npx expo install --check` reports compatible dependencies and `npm audit` reports zero advisories for the locked dependency tree.
 
 [GitHub Actions validation](https://github.com/BrodieWicks/AssetTool/actions/runs/46238786781) also passed on implementation commit `e69485b`: clean install, TypeScript, all automated tests, desktop/mobile browser tests and production web export on Ubuntu/Node 24.
 
@@ -49,3 +49,7 @@ Run `npm run check` and `npm run test:e2e` for authoritative current results. Th
 - Unknown provider outcomes block further inspection processing pending billing reconciliation. Exactly-once external charging cannot be proved after a lost response; the implementation avoids automatic redispatch.
 - Spend estimates are lifetime USD amounts and exclude tax, cloud database/storage, bandwidth and hosting costs. Audio estimates use operator-configured per-minute pricing. New models require checking conservative token bounds.
 - Future spatial tables are schema preparation only. No payments, 3D scanning, point-cloud processing, external sensor ingestion or autonomous robotics are implemented.
+
+## Mobile capture revision
+
+The previous core workflow has been tested on a physical iPhone by the user. New dock, keyboard, haptic, recording-interruption and safe-area behaviours require the additional [device checklist](MOBILE_CAPTURE.md). The original CI link above applies to the initial implementation.

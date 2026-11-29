@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Image,
+  KeyboardAvoidingView,
+  Keyboard,
+  BackHandler,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -50,16 +54,30 @@ import { apiRequest, liveMode, supabase } from "./src/supabase";
 import { supabaseTransport, syncInspection } from "./src/sync";
 import CaptureCamera from "./src/CaptureCamera";
 import Admin from "./src/Admin";
+import CaptureDock from "./src/CaptureDock";
+import {
+  hasCaptureContent,
+  carryCaptureLabels,
+  amendCapture,
+} from "./src/captureWorkflow";
+import * as Haptics from "expo-haptics";
 import {
   getWorkspaceContext,
   setWorkspaceContext,
 } from "./src/workspaceContext";
 
-function AudioEvidence({ uri }: { uri: string }) {
+function AudioEvidence({
+  uri,
+  disabled = false,
+}: {
+  uri: string;
+  disabled?: boolean;
+}) {
   const player = useAudioPlayer(uri);
   return (
     <Button
       title="Play voice note"
+      disabled={disabled}
       secondary
       onPress={() => {
         void player.seekTo(0);
@@ -76,7 +94,21 @@ function Workspace() {
   const [records, setRecords] = useState<LocalRecord[]>([]);
   const [current, setCurrent] = useState<Inspection | null>(null);
   const currentRef = useRef<Inspection | null>(null);
+  const captureScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Observation | null>(null);
+  const draftRef = useRef<Observation | null>(null);
+  const captureLabels = useRef(carryCaptureLabels());
+  const [preview, setPreview] = useState<Evidence | null>(null);
+  const [captureFeedback, setCaptureFeedback] = useState("");
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voicePreparing, setVoicePreparing] = useState(false);
+  const voiceLock = useRef(false);
+  const voiceSaving = useRef(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const stoppedVoice = useRef<Evidence | null>(null);
+  const voiceSource = useRef<{ uri: string; seconds: number } | null>(null);
   const [message, setMessage] = useState("");
   const [saveState, setSaveState] = useState("Opening local workspace…");
   const [busy, setBusy] = useState(false);
@@ -108,7 +140,8 @@ function Workspace() {
     timestamp: string;
   } | null>(null);
   const authUser = useRef("");
-  const observation = current?.observations.find((o) => o.id === selected);
+  const observation =
+    draft || current?.observations.find((o) => o.id === selected);
   const admin =
     !liveMode ||
     memberships.find((m) => m.organisation_id === org)?.role === "admin";
@@ -226,6 +259,10 @@ function Workspace() {
         else if (data) setAvailableTemplates(data);
       });
   }, [userId, org]);
+  useEffect(() => {
+    if (page === "capture")
+      captureScroll.current?.scrollTo({ y: 0, animated: false });
+  }, [page, editing, selected]);
   function save(next: Inspection) {
     if (!store) return;
     const updated = { ...next, updatedAt: new Date().toISOString() };
@@ -262,32 +299,50 @@ function Workspace() {
   ) {
     const inspection = currentRef.current;
     if (!inspection) return;
+    if (patch.area !== undefined) captureLabels.current.area = patch.area;
+    if (patch.room !== undefined) captureLabels.current.room = patch.room;
+    const isDraft = draftRef.current?.id === id;
+    const existing = isDraft
+      ? draftRef.current
+      : inspection.observations.find((o) => o.id === id);
+    if (!existing) return;
+    const next = amendCapture(existing, patch, invalidate);
+    if (!hasCaptureContent(next)) {
+      draftRef.current = next;
+      setDraft(next);
+      if (!isDraft)
+        save({
+          ...inspection,
+          status:
+            inspection.status === "approved" ? "review" : inspection.status,
+          observations: inspection.observations.filter((o) => o.id !== id),
+        });
+      return;
+    }
+    draftRef.current = null;
+    setDraft(null);
     save({
       ...inspection,
-      status: inspection.status === "approved" ? "review" : inspection.status,
-      observations: inspection.observations.map((o) =>
-        o.id === id
-          ? {
-              ...o,
-              ...patch,
-              ...(invalidate
-                ? {
-                    suggestion: null,
-                    review: "pending" as const,
-                    verifiedText: "",
-                    reviewedAt: null,
-                  }
-                : {}),
-            }
-          : o,
-      ),
+      status: isDraft
+        ? "capturing"
+        : inspection.status === "approved"
+          ? "review"
+          : inspection.status,
+      observations: isDraft
+        ? [...inspection.observations, next]
+        : inspection.observations.map((o) => (o.id === id ? next : o)),
     });
   }
+
   function open(inspection: Inspection) {
     currentRef.current = inspection;
     setCurrent(inspection);
     setSelected(inspection.observations[0]?.id || null);
+    captureLabels.current = carryCaptureLabels(inspection.observations.at(-1));
     setPage("capture");
+    setEditing(false);
+    draftRef.current = null;
+    setDraft(null);
     setMessage("");
   }
   function create(synthetic = false) {
@@ -299,19 +354,113 @@ function Workspace() {
     save(inspection);
   }
   function addObservation() {
+    if (voiceLock.current || busy) return;
     const i = currentRef.current;
     if (!i) return;
-    const last =
-      i.observations.find((o) => o.id === selected) || i.observations.at(-1);
-    const o = newObservation(
-      randomUUID(),
-      last
-        ? { area: last.area, room: last.room, asset: last.asset }
-        : undefined,
-    );
-    save({ ...i, status: "capturing", observations: [...i.observations, o] });
+    const o = newObservation(randomUUID(), captureLabels.current);
+    draftRef.current = o;
+    setDraft(o);
     setSelected(o.id);
+    setEditing(true);
+    setCaptureFeedback("");
+    Keyboard.dismiss();
   }
+  async function leaveObservation(next: boolean) {
+    if (voiceLock.current || busy) return;
+    setBusy(true);
+    try {
+      await flushWrites();
+      const i = currentRef.current;
+      const active =
+        draftRef.current || i?.observations.find((o) => o.id === selected);
+      if (
+        i &&
+        active &&
+        !hasCaptureContent(active) &&
+        i.observations.some((o) => o.id === active.id)
+      ) {
+        save({
+          ...i,
+          observations: i.observations.filter((o) => o.id !== active.id),
+        });
+        await flushWrites();
+      }
+      const labels = carryCaptureLabels(active);
+      captureLabels.current = labels;
+      draftRef.current = null;
+      setDraft(null);
+      Keyboard.dismiss();
+      if (next) {
+        const o = newObservation(randomUUID(), labels);
+        draftRef.current = o;
+        setDraft(o);
+        setSelected(o.id);
+      } else {
+        setEditing(false);
+        setSelected(null);
+      }
+      setCaptureFeedback("");
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function removeEvidence(ev: Evidence) {
+    if (voiceLock.current || busy || !observation) return;
+    setBusy(true);
+    try {
+      updateObservation(
+        observation.id,
+        { evidence: observation.evidence.filter((e) => e.id !== ev.id) },
+        true,
+      );
+      await flushWrites();
+      setPreview(null);
+      setCaptureFeedback("Attachment removed. Original evidence retained.");
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (voiceActive || busy) return true;
+        if (page === "capture" && editing) {
+          void leaveObservation(false);
+          return true;
+        }
+        return false;
+      },
+    );
+    return () => subscription.remove();
+  }, [voiceActive, busy, page, editing, selected]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || !voiceActive) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [voiceActive]);
+  useEffect(() => {
+    const show = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
+      () => setKeyboardVisible(true),
+    );
+    const hide = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
+      () => setKeyboardVisible(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   async function captureLocation(): Promise<EvidenceLocation | null> {
     try {
       const p = await Location.requestForegroundPermissionsAsync();
@@ -335,12 +484,18 @@ function Workspace() {
     photo: { uri: string; width: number; height: number },
     timestamp: string,
   ) {
+    if (observation && observation.evidence.length >= 20)
+      throw new Error(
+        "This observation supports up to 20 attachments. Save & Next to continue.",
+      );
+    setCaptureFeedback("Saving photo on this device…");
     const target = observation?.id;
     if (!target) throw new Error("Choose an observation first.");
     const id = randomUUID();
+    const locationRequest = captureLocation();
     const originalUri = await retainFile(photo.uri, id, "jpg");
     const aiUri = await resizePhoto(originalUri, id, photo.width, photo.height);
-    const location = await captureLocation();
+    const location = await locationRequest;
     const evidence: Evidence = {
       id,
       kind: "photo",
@@ -357,10 +512,16 @@ function Workspace() {
       sha256: await sha256(await readBytes(originalUri)),
       synthetic: false,
     };
-    const o = currentRef.current?.observations.find((x) => x.id === target);
+    const o =
+      draftRef.current ||
+      currentRef.current?.observations.find((x) => x.id === target);
     if (!o) throw new Error("Observation was closed.");
     updateObservation(target, { evidence: [...o.evidence, evidence] }, true);
     await flushWrites();
+    setCaptureFeedback("Photo attached");
+    void Haptics.notificationAsync(
+      Haptics.NotificationFeedbackType.Success,
+    ).catch(() => {});
     setMessage(
       location
         ? "Original and AI copy saved. Location includes the device-reported accuracy."
@@ -368,7 +529,17 @@ function Workspace() {
     );
   }
   async function startRecording() {
-    if (!observation || !current) return;
+    if (!observation || !current || voiceLock.current) return;
+    if (observation.evidence.length >= 20) {
+      setMessage(
+        "This observation supports up to 20 attachments. Save & Next to continue.",
+      );
+      return;
+    }
+    voiceLock.current = true;
+    setVoiceActive(true);
+    setVoicePreparing(true);
+    setCaptureFeedback("Preparing microphone…");
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted)
@@ -384,51 +555,85 @@ function Workspace() {
         timestamp: new Date().toISOString(),
       };
       recorder.record();
+      setVoicePreparing(false);
+      setCaptureFeedback("Recording voice note");
     } catch (e) {
+      voiceLock.current = false;
+      setVoiceActive(false);
+      setVoicePreparing(false);
       errorMessage(e);
     }
   }
   async function stopRecording() {
     const target = recordingTarget.current;
-    if (!target) return;
+    if (!target || voiceSaving.current) return;
+    voiceSaving.current = true;
     setBusy(true);
     try {
-      const seconds = recorder.currentTime;
-      await recorder.stop();
-      if (!recorder.uri) throw new Error("Recording did not return a file.");
-      const id = randomUUID();
-      const webm = Platform.OS === "web";
-      const uri = await retainFile(recorder.uri, id, webm ? "webm" : "m4a");
-      const o = currentRef.current?.observations.find(
-        (x) => x.id === target.observationId,
-      );
+      setCaptureFeedback("Saving voice note on this device…");
+      if (!voiceSource.current) {
+        const seconds = recorder.currentTime;
+        await recorder.stop();
+        if (!recorder.uri) throw new Error("Recording did not return a file.");
+        voiceSource.current = { uri: recorder.uri, seconds };
+      }
+      if (!stoppedVoice.current) {
+        const id = randomUUID();
+        const webm = Platform.OS === "web";
+        const uri = await retainFile(
+          voiceSource.current.uri,
+          id,
+          webm ? "webm" : "m4a",
+        );
+        stoppedVoice.current = {
+          id,
+          kind: "audio",
+          originalUri: uri,
+          aiUri: null,
+          capturedAt: target.timestamp,
+          location: null,
+          durationSeconds: voiceSource.current.seconds,
+          mimeType: webm ? "audio/webm" : "audio/mp4",
+          originalPath: null,
+          aiPath: null,
+          sha256: await sha256(await readBytes(uri)),
+          width: 0,
+          height: 0,
+          synthetic: false,
+        };
+      }
+      const o =
+        draftRef.current ||
+        currentRef.current?.observations.find(
+          (x) => x.id === target.observationId,
+        );
       if (!o || currentRef.current?.id !== target.inspectionId)
         throw new Error("Recording target changed.");
-      const ev: Evidence = {
-        id,
-        kind: "audio",
-        originalUri: uri,
-        aiUri: null,
-        capturedAt: target.timestamp,
-        location: null,
-        durationSeconds: seconds,
-        mimeType: webm ? "audio/webm" : "audio/mp4",
-        originalPath: null,
-        aiPath: null,
-        sha256: await sha256(await readBytes(uri)),
-        width: 0,
-        height: 0,
-        synthetic: false,
-      };
-      updateObservation(o.id, { evidence: [...o.evidence, ev] }, true);
+      const ev = stoppedVoice.current;
+      if (!o.evidence.some((e) => e.id === ev.id))
+        updateObservation(o.id, { evidence: [...o.evidence, ev] }, true);
+      else save(currentRef.current!);
       await flushWrites();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
       recordingTarget.current = null;
-      setMessage(
-        "Voice note saved locally. Transcription runs only when you request processing.",
-      );
+      stoppedVoice.current = null;
+      voiceSource.current = null;
+      voiceLock.current = false;
+      setVoiceActive(false);
+      setCaptureFeedback("Voice note attached");
+      void Haptics.notificationAsync(
+        Haptics.NotificationFeedbackType.Success,
+      ).catch(() => {});
     } catch (e) {
+      setCaptureFeedback(
+        "Voice note not saved. Keep this screen open and retry Stop recording.",
+      );
       errorMessage(e);
     } finally {
+      voiceSaving.current = false;
       setBusy(false);
     }
   }
@@ -679,7 +884,7 @@ function Workspace() {
           {nav.map((n) => (
             <Pressable
               key={n.id}
-              disabled={busy || recording.isRecording}
+              disabled={busy || voiceActive || recording.isRecording}
               accessibilityRole="tab"
               accessibilityLabel={n.label}
               accessibilityState={{ selected: page === n.id }}
@@ -715,8 +920,16 @@ function Workspace() {
           </Text>
         </View>
       )}
-      <View style={{ flex: 1 }}>
-        <View style={appStyles.topbar}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <View
+          style={[
+            appStyles.topbar,
+            keyboardVisible && !wide && { display: "none" },
+          ]}
+        >
           <View>
             <Text style={styles.label}>
               {wide ? "WORKSPACE  /  " : "IMPULSE INSPECT  /  "}
@@ -728,10 +941,15 @@ function Workspace() {
             {liveMode ? "SUPABASE" : "MOCK · NO API SPEND"}
           </Badge>
         </View>
-        {!wide && (
+        {!wide && !keyboardVisible && !(page === "capture" && editing) && (
           <ScrollView
             horizontal
-            style={{ flexGrow: 0, backgroundColor: "#FFF" }}
+            style={{
+              flexGrow: 0,
+              flexShrink: 0,
+              height: 72,
+              backgroundColor: "#FFF",
+            }}
             contentContainerStyle={{ padding: 12, gap: 8 }}
           >
             {nav.map((n) => (
@@ -739,7 +957,7 @@ function Workspace() {
                 key={n.id}
                 title={n.label}
                 secondary={page !== n.id}
-                disabled={busy || recording.isRecording}
+                disabled={busy || voiceActive || recording.isRecording}
                 onPress={() => setPage(n.id as typeof page)}
               />
             ))}
@@ -754,6 +972,7 @@ function Workspace() {
             alignSelf: "center",
             paddingBottom: 70,
           }}
+          ref={captureScroll}
           keyboardShouldPersistTaps="handled"
         >
           {!!message && (
@@ -777,14 +996,14 @@ function Workspace() {
                   key={m.organisation_id}
                   title={`Organisation ${m.organisation_id.slice(0, 8)}`}
                   secondary={org !== m.organisation_id}
-                  disabled={busy || recording.isRecording}
+                  disabled={busy || voiceActive || recording.isRecording}
                   onPress={() => setOrg(m.organisation_id)}
                 />
               ))}
               <Button
                 title="Sign out"
                 secondary
-                disabled={busy || recording.isRecording}
+                disabled={busy || voiceActive || recording.isRecording}
                 onPress={() => void supabase?.auth.signOut()}
               />
               {!memberships.length && (
@@ -966,83 +1185,185 @@ function Workspace() {
                 </View>
                 <Badge>{current.status.toUpperCase()}</Badge>
               </View>
-              <View style={styles.card}>
-                <View style={styles.row}>
+              {!editing && (
+                <View style={styles.card}>
+                  <View style={styles.row}>
+                    <Field
+                      label="Customer"
+                      value={current.customer}
+                      editable={editor && !busy}
+                      onChangeText={(customer) =>
+                        updateInspection({ customer })
+                      }
+                    />
+                    <Field
+                      label="Site / address"
+                      value={current.site}
+                      editable={editor && !busy}
+                      onChangeText={(site) => updateInspection({ site })}
+                    />
+                  </View>
+                  <Text style={styles.label}>INSPECTION TEMPLATE</Text>
+                  <View style={styles.row}>
+                    {availableTemplates.map((t) => (
+                      <Button
+                        key={t.id}
+                        title={t.name}
+                        secondary={current.template !== t.id}
+                        disabled={!editor || busy}
+                        onPress={() =>
+                          updateInspection({
+                            template: t.id,
+                            templateConfiguration: {
+                              name: t.name,
+                              brand:
+                                t.configuration?.brand || "IMPULSE ENGINEERING",
+                              reportTitle:
+                                t.configuration?.reportTitle ||
+                                "Inspection report",
+                            },
+                          })
+                        }
+                      />
+                    ))}
+                  </View>
                   <Field
-                    label="Customer"
-                    value={current.customer}
+                    label="Description · keyboard dictation supported"
+                    value={current.description}
+                    multiline
                     editable={editor && !busy}
-                    onChangeText={(customer) => updateInspection({ customer })}
-                  />
-                  <Field
-                    label="Site / address"
-                    value={current.site}
-                    editable={editor && !busy}
-                    onChangeText={(site) => updateInspection({ site })}
+                    onChangeText={(description) =>
+                      updateInspection({ description })
+                    }
                   />
                 </View>
-                <Text style={styles.label}>INSPECTION TEMPLATE</Text>
+              )}
+              {!editing && (
+                <View style={[styles.row, { justifyContent: "space-between" }]}>
+                  <Text style={styles.h2}>
+                    Observations{" "}
+                    <Text style={{ color: colors.muted }}>
+                      {" "}
+                      / {current.observations.length}
+                    </Text>
+                  </Text>
+                </View>
+              )}
+              {!editing && (
                 <View style={styles.row}>
-                  {availableTemplates.map((t) => (
+                  {current.observations.map((o, index) => (
                     <Button
-                      key={t.id}
-                      title={t.name}
-                      secondary={current.template !== t.id}
-                      disabled={!editor || busy}
-                      onPress={() =>
-                        updateInspection({
-                          template: t.id,
-                          templateConfiguration: {
-                            name: t.name,
-                            brand:
-                              t.configuration?.brand || "IMPULSE ENGINEERING",
-                            reportTitle:
-                              t.configuration?.reportTitle ||
-                              "Inspection report",
-                          },
-                        })
-                      }
+                      key={o.id}
+                      title={`${String(index + 1).padStart(2, "0")} · ${o.asset || o.area || "Observation"}`}
+                      secondary={selected !== o.id}
+                      disabled={voiceActive || recording.isRecording || busy}
+                      onPress={() => {
+                        setSelected(o.id);
+                        captureLabels.current = carryCaptureLabels(o);
+                        setEditing(true);
+                        draftRef.current = null;
+                        setDraft(null);
+                      }}
                     />
                   ))}
                 </View>
-                <Field
-                  label="Description · keyboard dictation supported"
-                  value={current.description}
-                  multiline
-                  editable={editor && !busy}
-                  onChangeText={(description) =>
-                    updateInspection({ description })
-                  }
-                />
-              </View>
-              <View style={[styles.row, { justifyContent: "space-between" }]}>
-                <Text style={styles.h2}>
-                  Observations{" "}
-                  <Text style={{ color: colors.muted }}>
-                    {" "}
-                    / {current.observations.length}
-                  </Text>
-                </Text>
-                <Button
-                  title="＋ Add observation"
-                  onPress={addObservation}
-                  disabled={!editor || busy || recording.isRecording}
-                  secondary
-                />
-              </View>
-              <View style={styles.row}>
-                {current.observations.map((o, index) => (
-                  <Button
-                    key={o.id}
-                    title={`${String(index + 1).padStart(2, "0")} · ${o.asset || o.area || "Observation"}`}
-                    secondary={selected !== o.id}
-                    disabled={recording.isRecording || busy}
-                    onPress={() => setSelected(o.id)}
-                  />
-                ))}
-              </View>
-              {observation ? (
+              )}
+              {editing && observation ? (
                 <View style={styles.card}>
+                  <Text style={styles.h2}>Observation capture</Text>
+                  <Text style={styles.body}>
+                    Photographs and voice notes first. Labels and text are
+                    optional.
+                  </Text>
+                  <Text accessibilityLiveRegion="polite" style={styles.label}>
+                    {
+                      observation.evidence.filter((e) => e.kind === "photo")
+                        .length
+                    }{" "}
+                    photos ·{" "}
+                    {
+                      observation.evidence.filter((e) => e.kind === "audio")
+                        .length
+                    }{" "}
+                    voice notes
+                  </Text>
+                  <Text style={[styles.body, { fontSize: 12 }]}>
+                    Multiple photographs can support one observation. Original
+                    files are retained separately from smaller AI copies. No
+                    background AI calls.
+                  </Text>
+                  <View style={styles.row}>
+                    {observation.evidence.map((ev) => (
+                      <View
+                        key={ev.id}
+                        style={[
+                          appStyles.evidence,
+                          { width: wide ? 220 : "100%" },
+                        ]}
+                      >
+                        {ev.kind === "photo" ? (
+                          ev.synthetic ? (
+                            <View style={appStyles.syntheticPhoto}>
+                              <Text style={{ fontSize: 50, color: "#6D9688" }}>
+                                ▧
+                              </Text>
+                              <Text style={styles.label}>
+                                SYNTHETIC EVIDENCE
+                              </Text>
+                              <Text style={[styles.body, { fontSize: 11 }]}>
+                                No real photograph
+                              </Text>
+                            </View>
+                          ) : (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Preview photograph"
+                              disabled={voiceActive || busy}
+                              onPress={() => setPreview(ev)}
+                            >
+                              <Image
+                                source={{ uri: ev.aiUri || ev.originalUri }}
+                                style={{ height: 155, borderRadius: 8 }}
+                                accessibilityLabel="Captured inspection evidence"
+                              />
+                            </Pressable>
+                          )
+                        ) : (
+                          <>
+                            <Text style={styles.h2}>♫ Voice note</Text>
+                            <Text style={styles.body}>
+                              {ev.durationSeconds.toFixed(1)} seconds
+                            </Text>
+                            <AudioEvidence
+                              uri={ev.originalUri}
+                              disabled={voiceActive || busy}
+                            />
+                          </>
+                        )}
+                        <Text style={[styles.body, { fontSize: 10 }]}>
+                          {new Date(ev.capturedAt).toLocaleString()}
+                        </Text>
+                        <Text style={[styles.body, { fontSize: 10 }]}>
+                          {ev.location
+                            ? `${ev.location.latitude.toFixed(5)}, ${ev.location.longitude.toFixed(5)} · ±${ev.location.accuracy?.toFixed(0) ?? "?"} m`
+                            : "Location unavailable"}
+                        </Text>
+                        <Text selectable style={[styles.body, { fontSize: 9 }]}>
+                          Evidence {ev.id}
+                        </Text>
+                        <Button
+                          title={
+                            ev.kind === "photo"
+                              ? "Remove photograph"
+                              : "Remove voice note"
+                          }
+                          secondary
+                          disabled={busy || voiceActive}
+                          onPress={() => void removeEvidence(ev)}
+                        />
+                      </View>
+                    ))}
+                  </View>
                   <View style={styles.row}>
                     <Field
                       label="Area · persists until changed"
@@ -1079,137 +1400,48 @@ function Workspace() {
                       updateObservation(observation.id, { text }, true)
                     }
                   />
-                  <View style={styles.row}>
-                    <Button
-                      title="◎ Take photograph"
-                      onPress={() => setCamera(true)}
-                      disabled={!editor || busy || recording.isRecording}
-                    />
-                    <Button
-                      title={
-                        recording.isRecording
-                          ? `■ Stop recording · ${Math.floor(recording.durationMillis / 1000)}s`
-                          : "♫ Record voice note"
-                      }
-                      onPress={() =>
-                        void (recording.isRecording
-                          ? stopRecording()
-                          : startRecording())
-                      }
-                      disabled={!editor || busy}
-                      secondary
-                    />
-                  </View>
-                  <Text style={[styles.body, { fontSize: 12 }]}>
-                    Multiple photographs can support one observation. Original
-                    files are retained separately from smaller AI copies. No
-                    background AI calls.
-                  </Text>
-                  <View style={styles.row}>
-                    {observation.evidence.map((ev) => (
-                      <View
-                        key={ev.id}
-                        style={[
-                          appStyles.evidence,
-                          { width: wide ? 220 : "100%" },
-                        ]}
-                      >
-                        {ev.kind === "photo" ? (
-                          ev.synthetic ? (
-                            <View style={appStyles.syntheticPhoto}>
-                              <Text style={{ fontSize: 50, color: "#6D9688" }}>
-                                ▧
-                              </Text>
-                              <Text style={styles.label}>
-                                SYNTHETIC EVIDENCE
-                              </Text>
-                              <Text style={[styles.body, { fontSize: 11 }]}>
-                                No real photograph
-                              </Text>
-                            </View>
-                          ) : (
-                            <Image
-                              source={{ uri: ev.aiUri || ev.originalUri }}
-                              style={{ height: 155, borderRadius: 8 }}
-                              accessibilityLabel="Captured inspection evidence"
-                            />
-                          )
-                        ) : (
-                          <>
-                            <Text style={styles.h2}>♫ Voice note</Text>
-                            <Text style={styles.body}>
-                              {ev.durationSeconds.toFixed(1)} seconds
-                            </Text>
-                            <AudioEvidence uri={ev.originalUri} />
-                          </>
-                        )}
-                        <Text style={[styles.body, { fontSize: 10 }]}>
-                          {new Date(ev.capturedAt).toLocaleString()}
-                        </Text>
-                        <Text style={[styles.body, { fontSize: 10 }]}>
-                          {ev.location
-                            ? `${ev.location.latitude.toFixed(5)}, ${ev.location.longitude.toFixed(5)} · ±${ev.location.accuracy?.toFixed(0) ?? "?"} m`
-                            : "Location unavailable"}
-                        </Text>
-                        <Text selectable style={[styles.body, { fontSize: 9 }]}>
-                          Evidence {ev.id}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
                 </View>
-              ) : (
+              ) : !editing && !current.observations.length ? (
                 <View style={styles.card}>
                   <Text style={styles.body}>
                     Add your first observation, then attach photographs, text or
                     a voice note.
                   </Text>
                 </View>
+              ) : null}
+              {!editing && (
+                <View style={styles.row}>
+                  <Button
+                    title="Synchronise inspection"
+                    disabled={
+                      !editor || busy || voiceActive || recording.isRecording
+                    }
+                    onPress={() => void sync(current.id)}
+                    secondary
+                  />
+                  <Button
+                    title={
+                      liveMode
+                        ? "Request AI processing"
+                        : "Generate mock draft · $0"
+                    }
+                    onPress={() => void processInspection()}
+                    disabled={
+                      !editor ||
+                      busy ||
+                      recording.isRecording ||
+                      current.status === "capturing"
+                    }
+                    secondary
+                  />
+                  <Button
+                    title="Edit report manually"
+                    onPress={() => setPage("report")}
+                    disabled={busy || voiceActive || recording.isRecording}
+                    secondary
+                  />
+                </View>
               )}
-              <View style={styles.row}>
-                <Button
-                  title="Finish inspection"
-                  disabled={
-                    !editor ||
-                    busy ||
-                    recording.isRecording ||
-                    !current.observations.length
-                  }
-                  onPress={() => {
-                    updateInspection({ status: "finished" });
-                    setMessage(
-                      "Inspection finished and saved locally. Synchronisation and AI processing are separate actions.",
-                    );
-                  }}
-                />
-                <Button
-                  title="Synchronise inspection"
-                  disabled={!editor || busy || recording.isRecording}
-                  onPress={() => void sync(current.id)}
-                  secondary
-                />
-                <Button
-                  title={
-                    liveMode
-                      ? "Request AI processing"
-                      : "Generate mock draft · $0"
-                  }
-                  onPress={() => void processInspection()}
-                  disabled={
-                    !editor ||
-                    busy ||
-                    recording.isRecording ||
-                    current.status === "capturing"
-                  }
-                  secondary
-                />
-                <Button
-                  title="Edit report manually"
-                  onPress={() => setPage("report")}
-                  disabled={busy || recording.isRecording}
-                  secondary
-                />
-              </View>
             </>
           )}
           {page === "report" && current && (
@@ -1434,10 +1666,71 @@ function Workspace() {
             <Admin organisationId={org} onError={setMessage} />
           )}
         </ScrollView>
-      </View>
+        {page === "capture" && current && (
+          <CaptureDock
+            editing={editing}
+            count={current.observations.filter(hasCaptureContent).length}
+            status={saveState}
+            feedback={captureFeedback}
+            recording={voiceActive}
+            preparing={voicePreparing}
+            elapsed={recording.durationMillis}
+            disabled={!editor || busy}
+            onAdd={addObservation}
+            onPhoto={() => {
+              Keyboard.dismiss();
+              setCamera(true);
+            }}
+            onVoice={() =>
+              void (voiceActive ? stopRecording() : startRecording())
+            }
+            onNext={() => void leaveObservation(true)}
+            onReturn={() => void leaveObservation(false)}
+            onFinish={() => {
+              updateInspection({ status: "finished" });
+              setMessage(
+                "Inspection finished and saved locally. Processing remains a separate action.",
+              );
+            }}
+          />
+        )}
+      </KeyboardAvoidingView>
+      {preview && (
+        <Modal onRequestClose={() => setPreview(null)}>
+          <SafeAreaView
+            style={{
+              flex: 1,
+              backgroundColor: colors.cream,
+              padding: 18,
+              gap: 12,
+            }}
+          >
+            <Image
+              source={{ uri: preview.originalUri }}
+              resizeMode="contain"
+              style={{ flex: 1 }}
+              accessibilityLabel="Original photograph preview"
+            />
+            <Button title="Close preview" onPress={() => setPreview(null)} />
+            <Button
+              title="Remove photograph"
+              secondary
+              disabled={busy}
+              onPress={() => void removeEvidence(preview)}
+            />
+          </SafeAreaView>
+        </Modal>
+      )}
       {camera && (
         <CaptureCamera
-          onCapture={capturePhoto}
+          onCapture={async (photo, timestamp) => {
+            try {
+              await capturePhoto(photo, timestamp);
+            } catch (e) {
+              setCaptureFeedback("Photo not saved. Retry capture.");
+              throw e;
+            }
+          }}
           onClose={() => setCamera(false)}
         />
       )}

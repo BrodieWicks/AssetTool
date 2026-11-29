@@ -10,7 +10,8 @@
       "bundleIdentifier": "au.com.impulseengineering.inspect"
     },
     "android": {
-      "package": "au.com.impulseengineering.inspect"
+      "package": "au.com.impulseengineering.inspect",
+      "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [
       [
