@@ -257,7 +257,7 @@ export function validateSuggestion(
     .filter(Boolean)
     .join(" ");
   const supplied = observation.text + " " + observation.transcript;
-  const measurements =
+  const measurements: string[] =
     generated.match(
       /\b\d+(?:\.\d+)?\s*(?:mm|cm|metres?|meters?|m²|m2|kpa|mpa|°c|kg|kn)\b/gi,
     ) || [];
