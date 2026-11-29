@@ -5,6 +5,7 @@ import { SqliteStore } from "../server/store";
 import { defaultSettings } from "../server/config";
 import { Processor } from "../server/processing";
 import { MockProvider } from "../server/providers";
+import { developmentPolicy } from "../server/policy";
 import {
   newInspection,
   newObservation,
@@ -32,6 +33,7 @@ it("estimates without dispatch, requires current paid confirmation, caches resul
   const app = await createApp({
     store,
     processor: new Processor(store, () => provider),
+    policy: { ...developmentPolicy, paidProcessingEnabled: true },
     authenticate: async () => ({
       organisationId: i.organisationId,
       userId: randomUUID(),

@@ -124,6 +124,9 @@ export class OpenAIProvider implements AIProvider {
         model: settings.model,
         store: false,
         max_output_tokens: settings.maxOutputTokens,
+        ...(settings.reasoningEffort
+          ? { reasoning: { effort: settings.reasoningEffort } }
+          : {}),
         instructions: inspectionPrompt,
         input: [
           {

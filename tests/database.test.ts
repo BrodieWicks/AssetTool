@@ -31,6 +31,26 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
       ),
     );
     await db.exec(readFileSync(resolve("supabase/seed.sql"), "utf8"));
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/20261129211656_explicit_api_grants.sql"),
+        "utf8",
+      ),
+    );
+    expect(
+      (
+        await db.query(
+          "select has_table_privilege('service_role','public.ai_settings','SELECT') as server_read, has_table_privilege('authenticated','public.inspections','UPDATE') as client_update, has_table_privilege('authenticated','public.inspections','TRUNCATE') as client_truncate, has_table_privilege('anon','public.evidence','SELECT') as anonymous_read",
+        )
+      ).rows,
+    ).toEqual([
+      {
+        server_read: true,
+        client_update: false,
+        client_truncate: false,
+        anonymous_read: false,
+      },
+    ]);
     const user = randomUUID(),
       org = randomUUID(),
       foreignOrg = randomUUID();

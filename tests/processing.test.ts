@@ -61,6 +61,17 @@ describe("explicit, idempotent processing and usage", () => {
     await Promise.allSettled([f.run(), f.run(), f.run()]);
     expect(f.spy).toHaveBeenCalledTimes(1);
   });
+  it("invalidates analysis cache when configured reasoning effort changes", async () => {
+    const f = fixture();
+    await f.run();
+    await f.store.setSettings(f.i.organisationId, {
+      ...defaultSettings,
+      reasoningEffort: "none",
+    });
+    await f.run();
+    await f.run();
+    expect(f.spy).toHaveBeenCalledTimes(2);
+  });
   it("deduplication persists across process restarts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "impulse-"));
     const path = join(dir, "jobs.db");
@@ -256,10 +267,11 @@ describe("OpenAI adapter contract without network expenditure", () => {
     const result = await new OpenAIProvider("test-key", request).analyse(
       o,
       [{ id: randomUUID(), dataUrl: "data:image/jpeg;base64,AA==" }],
-      settings,
+      { ...settings, reasoningEffort: "none" },
     );
     const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body));
     expect(body.store).toBe(false);
+    expect(body.reasoning).toEqual({ effort: "none" });
     expect(body.text.format.strict).toBe(true);
     expect(body.max_output_tokens).toBe(settings.maxOutputTokens);
     expect(body.input[0].content.at(-1).detail).toBe("low");

@@ -1,0 +1,238 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import handler from "../api/index";
+import { createConfiguredApp } from "../server/runtime";
+import { createApp } from "../server/app";
+import { defaultSettings } from "../server/config";
+import {
+  developmentPolicy,
+  enforcePolicy,
+  environmentPolicy,
+  requestDeadline,
+} from "../server/policy";
+import { Processor } from "../server/processing";
+import { MockProvider } from "../server/providers";
+import { SqliteStore } from "../server/store";
+import { newInspection, newObservation } from "../src/domain";
+import { syntheticInspection } from "../src/synthetic";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync) };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+it("keeps the configured development budget and requires a deployment opt-in for paid processing", () => {
+  vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "false");
+  const policy = environmentPolicy();
+  expect(policy.paidProcessingEnabled).toBe(false);
+  expect(defaultSettings).toMatchObject({
+    organisationBudgetUsd: 2,
+    inspectionBudgetUsd: 0.25,
+    maxPhotosPerInspection: 3,
+    maxAudioSecondsPerInspection: 60,
+  });
+  const paid = { ...defaultSettings, provider: "openai" as const };
+  expect(() => enforcePolicy(paid, policy)).not.toThrow(); // Estimating is free.
+  expect(() => enforcePolicy(paid, policy, true)).toThrow(
+    "Paid processing is disabled",
+  );
+  expect(() =>
+    enforcePolicy({ ...defaultSettings, organisationBudgetUsd: 3 }, policy),
+  ).toThrow("backend testing limits");
+  expect(() =>
+    enforcePolicy({ ...defaultSettings, maxPhotosPerInspection: 4 }, policy),
+  ).toThrow("backend testing limits");
+  vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "yes");
+  expect(environmentPolicy).toThrow();
+});
+
+it("blocks paid dispatch and administration that raises deployment ceilings", async () => {
+  const inspection = newInspection(randomUUID());
+  inspection.status = "finished";
+  inspection.observations = [newObservation(randomUUID())];
+  const settings = {
+    ...defaultSettings,
+    provider: "openai" as const,
+    model: "configured",
+    transcriptionModel: "configured",
+    inputUsdPerMillion: 1,
+    outputUsdPerMillion: 2,
+    audioUsdPerMinute: 0.01,
+  };
+  const store = new SqliteStore(":memory:", settings);
+  const provider = new MockProvider();
+  const analyse = vi.spyOn(provider, "analyse");
+  const prepare = vi.fn(async () => ({ photos: [], audio: [] }));
+  const app = await createApp({
+    store,
+    processor: new Processor(store, () => provider),
+    authenticate: async () => ({
+      organisationId: inspection.organisationId,
+      userId: randomUUID(),
+      role: "admin",
+    }),
+    loadInspection: async () => inspection,
+    prepare,
+  });
+  const headers = { authorization: "Bearer synthetic-test" };
+  const payload = {
+    organisationId: inspection.organisationId,
+    inspectionId: inspection.id,
+  };
+  try {
+    const quote = (
+      await app.inject({ method: "POST", url: "/estimate", headers, payload })
+    ).json();
+    expect(quote.paidProcessingEnabled).toBe(false);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/process",
+          headers,
+          payload: { ...payload, quoteFingerprint: quote.fingerprint },
+        })
+      ).statusCode,
+    ).toBe(403);
+    const stub = syntheticInspection(randomUUID).observations[0]!.evidence[0]!;
+    inspection.observations[0]!.evidence = Array.from({ length: 11 }, () => ({
+      ...stub,
+      id: randomUUID(),
+      kind: "audio" as const,
+      durationSeconds: 1,
+    }));
+    prepare.mockClear();
+    expect(
+      (await app.inject({ method: "POST", url: "/estimate", headers, payload }))
+        .statusCode,
+    ).toBe(429);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(analyse).not.toHaveBeenCalled();
+    expect(await store.usage(inspection.organisationId)).toHaveLength(0);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/admin/${inspection.organisationId}/settings`,
+          headers,
+          payload: { ...defaultSettings, maxAudioSecondsPerInspection: 61 },
+        })
+      ).statusCode,
+    ).toBe(429);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/admin/${inspection.organisationId}/settings`,
+          headers,
+          payload: settings,
+        })
+      ).statusCode,
+    ).toBe(403);
+  } finally {
+    await app.close();
+    store.db.close();
+  }
+});
+
+it("pauses before another reservation and resumes cached audio without retranscription", async () => {
+  let time = 0;
+  const deadline = requestDeadline(() => time);
+  const inspection = newInspection(randomUUID());
+  inspection.status = "finished";
+  const observation = newObservation(randomUUID());
+  inspection.observations = [observation];
+  const store = new SqliteStore(":memory:", defaultSettings);
+  const provider = new MockProvider();
+  const transcribe = vi
+    .spyOn(provider, "transcribe")
+    .mockImplementation(async () => {
+      time = 90_000;
+      return new MockProvider().transcribe();
+    });
+  const analyse = vi.spyOn(provider, "analyse");
+  const processor = new Processor(store, () => provider);
+  const evidence = {
+    photos: [],
+    audio: [
+      {
+        id: randomUUID(),
+        bytes: new Uint8Array([1]),
+        mimeType: "audio/mp4",
+        seconds: 5,
+      },
+    ],
+  };
+  try {
+    await expect(
+      processor.observation(
+        inspection,
+        observation,
+        evidence,
+        defaultSettings,
+        () => deadline(true),
+      ),
+    ).rejects.toThrow("Processing paused");
+    expect(await store.usage(inspection.organisationId)).toHaveLength(1);
+    expect(analyse).not.toHaveBeenCalled();
+    const freshDeadline = requestDeadline(() => time);
+    await processor.observation(
+      inspection,
+      observation,
+      evidence,
+      defaultSettings,
+      () => freshDeadline(true),
+    );
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(analyse).toHaveBeenCalledTimes(1);
+    expect(await store.usage(inspection.organisationId)).toHaveLength(2);
+  } finally {
+    store.db.close();
+  }
+});
+
+it("rejects cloud local-demo mode and serves health/auth through the Node function bridge without filesystem writes", async () => {
+  vi.stubEnv("VERCEL", "1");
+  vi.stubEnv("SERVER_MODE", "local");
+  await expect(createConfiguredApp()).rejects.toThrow("local demo");
+  const mkdir = vi.mocked(mkdirSync);
+  mkdir.mockClear();
+  const server = createServer((request, response) => {
+    void handler(request, response);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as { port: number };
+  const url = `http://127.0.0.1:${address.port}`;
+  try {
+    expect((await fetch(`${url}/health`)).status).toBe(503);
+    vi.stubEnv("SERVER_MODE", "supabase");
+    vi.stubEnv("SUPABASE_URL", "https://synthetic-test.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "synthetic-not-a-credential");
+    const health = await fetch(`${url}/health`);
+    expect(await health.json()).toEqual({
+      status: "ok",
+      service: "impulse-inspect",
+    });
+    const unauthenticated = await fetch(`${url}/process`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        organisationId: randomUUID(),
+        inspectionId: randomUUID(),
+      }),
+    });
+    expect(unauthenticated.status).toBe(401);
+    expect(mkdir).not.toHaveBeenCalled();
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});

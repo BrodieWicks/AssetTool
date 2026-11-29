@@ -2,7 +2,9 @@
 
 Implementation verified on 30 November 2026 using synthetic data, Node.js 24 on Windows, Expo SDK 58, Chromium, SQLite and embedded PostgreSQL. No paid AI request was sent and no cloud deployment was performed.
 
-Current local results: **51 automated tests and 16 desktop/mobile browser tests pass**; capture reliability is described in CAPTURE_RELIABILITY.md. Expo successfully exported production web bundles and Android/iOS Hermes bundles. Bundle compilation is not a native installation or hardware test. `npx expo install --check` reports compatible dependencies and `npm audit` reports zero advisories for the locked dependency tree.
+Current local results: **56 automated tests and 16 desktop/mobile browser tests pass**; capture reliability is described in CAPTURE_RELIABILITY.md. Production web export passed again for cloud preparation. Android/iOS Hermes exports, dependency compatibility and zero audit advisories were verified on the previous implementation. Bundle compilation is not a native installation or hardware test.
+
+The [cloud development handover](CLOUD_DEVELOPMENT_HANDOVER.md) records account inspection, pending credential/hosting steps, deployment limits and current model references. The three migrations now include explicit Data API grants, tested in embedded PostgreSQL; no hosted migration or cloud deployment is claimed. The new synthetic hosted verifier has passed type checking but awaits an actual development project and reachable backend.
 
 [GitHub Actions validation](https://github.com/BrodieWicks/AssetTool/actions/runs/46238786781) also passed on implementation commit `e69485b`: clean install, TypeScript, all automated tests, desktop/mobile browser tests and production web export on Ubuntu/Node 24.
 

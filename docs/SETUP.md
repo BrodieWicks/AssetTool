@@ -1,6 +1,6 @@
 # Setup and operations
 
-For exact Windows Command Prompt instructions, hosted Supabase, separate backend secrets and Expo Go Wi-Fi setup, use [WINDOWS_LIVE_SETUP.md](WINDOWS_LIVE_SETUP.md).
+For exact Windows Command Prompt instructions, hosted Supabase, separate backend secrets and Expo Go Wi-Fi setup, use [WINDOWS_LIVE_SETUP.md](WINDOWS_LIVE_SETUP.md). Current account/setup status, preview deployment preparation, plan restrictions and conservative limits are recorded in [CLOUD_DEVELOPMENT_HANDOVER.md](CLOUD_DEVELOPMENT_HANDOVER.md).
 
 ## 1. Local development
 
@@ -28,7 +28,7 @@ npx supabase start
 npx supabase db reset
 ```
 
-For a hosted project, link it using the Supabase CLI then `npx supabase db push`. Apply `supabase/seed.sql` separately to seed the four shared templates. Alternatively, run the two numbered migrations in order in the SQL editor, then the seed. The migration creates a **private** `inspection-evidence` bucket and RLS policies. Do not change it to public.
+For a hosted project, link it using the Supabase CLI then `npx supabase db push`. Apply `supabase/seed.sql` separately to seed the four shared templates. Alternatively, run all three numbered migrations in filename order in the SQL editor, then the seed. The third migration declares service/client Data API grants explicitly, including for projects with automatic grants disabled. The foundation migration creates a **private** `inspection-evidence` bucket and RLS policies. Do not change it to public.
 
 Create an Auth user using the Supabase dashboard (email/password), then provision membership using a server-only environment file:
 
@@ -62,7 +62,9 @@ Sign in in the app, select an organisation, capture an inspection and explicitly
 
 Store `OPENAI_API_KEY` only in the backend deployment's secret manager/environment. Never commit `.env`, paste keys into a report, or put keys in public Expo configuration. The frontend does not accept or send provider credentials.
 
-In the administrator **AI expenditure** view, choose OpenAI and explicitly configure:
+The backend defaults to `AI_ALLOW_PAID_PROCESSING=false` with deployment ceilings of USD 2 organisation lifetime, USD 0.25 per inspection, 10 operations, 3 photos and 60 audio seconds. Keep mock mode and this lock until infrastructure verification and owner approval. Mobile settings cannot raise the deployment ceilings. See the cloud handover before enabling paid requests.
+
+After approval, in the administrator **AI expenditure** view, choose OpenAI and explicitly configure:
 
 - A current Responses model supporting image input, low-detail images and strict JSON Schema output.
 - A current transcription model supporting the Transcriptions endpoint and JSON output.

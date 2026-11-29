@@ -65,6 +65,8 @@ Paid processing requires an authenticated estimate plus a separate confirmation 
 
 See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md) and [capture reliability details](docs/CAPTURE_RELIABILITY.md).
 
+The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the connected-account inspection, pending Supabase credential step, Vercel plan restriction, deployment adaptation, conservative testing limits, current model candidates and exact public variable names. Cloud deployment remains pending; paid processing is locked off by default.
+
 ## Continuous mobile capture
 
 The workspace now has docked capture actions and a separate observation editor. See [mobile capture changes and device checklist](docs/MOBILE_CAPTURE.md).
