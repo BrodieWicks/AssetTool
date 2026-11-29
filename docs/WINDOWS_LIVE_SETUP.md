@@ -38,10 +38,11 @@ Open SQL Editor → New query. Run each numbered migration once, in order, then 
 type supabase\migrations\202611290001_inspection_foundation.sql
 type supabase\migrations\202611290002_reconciliation.sql
 type supabase\migrations\20261129211656_explicit_api_grants.sql
+type supabase\migrations\20261129215540_restrict_auto_rls_execution.sql
 type supabase\seed.sql
 ```
 
-An existing project with only the original two migrations needs the third explicit API-grants migration. New evidence metadata uses validated inspection JSON. SQLite/IndexedDB on the device upgrades automatically to add the capture journal. The seed is idempotent. Verify Storage → inspection-evidence is **private** and retain the RLS policies.
+An existing project with only the original two migrations needs the third explicit API-grants migration and fourth optional auto-RLS-helper hardening migration. The dedicated development project already has all four applied. New evidence metadata uses validated inspection JSON. SQLite/IndexedDB on the device upgrades automatically to add the capture journal. The seed is idempotent. Verify Storage → inspection-evidence is **private** and retain the RLS policies.
 
 Alternatively, use the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), link the intended test project and apply pending migrations:
 

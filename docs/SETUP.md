@@ -28,7 +28,7 @@ npx supabase start
 npx supabase db reset
 ```
 
-For a hosted project, link it using the Supabase CLI then `npx supabase db push`. Apply `supabase/seed.sql` separately to seed the four shared templates. Alternatively, run all three numbered migrations in filename order in the SQL editor, then the seed. The third migration declares service/client Data API grants explicitly, including for projects with automatic grants disabled. The foundation migration creates a **private** `inspection-evidence` bucket and RLS policies. Do not change it to public.
+For a hosted project, link it using the Supabase CLI then `npx supabase db push`. Apply `supabase/seed.sql` separately to seed the four shared templates. Alternatively, run all four numbered migrations in filename order in the SQL editor, then the seed. The third migration declares service/client Data API grants explicitly, including for projects with automatic grants disabled. The fourth restricts execution of the optional platform auto-RLS helper. The foundation migration creates a **private** `inspection-evidence` bucket and RLS policies. Do not change it to public. The dedicated development project is already migrated and seeded; see the handover before repeating setup.
 
 Create an Auth user using the Supabase dashboard (email/password), then provision membership using a server-only environment file:
 

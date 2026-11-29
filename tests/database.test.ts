@@ -17,6 +17,7 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
       create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text); alter table storage.objects enable row level security;
       create function storage.foldername(text) returns text[] language sql immutable as $$select (string_to_array($1,'/'))[1:array_length(string_to_array($1,'/'),1)-1]$$;
+      create function public.rls_auto_enable() returns event_trigger language plpgsql security definer as $$begin return; end$$;
       grant usage on schema storage to authenticated; grant select,insert,update,delete on storage.objects to authenticated;`);
     await db.exec(
       readFileSync(
@@ -37,6 +38,21 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
         "utf8",
       ),
     );
+    await db.exec(
+      readFileSync(
+        resolve(
+          "supabase/migrations/20261129215540_restrict_auto_rls_execution.sql",
+        ),
+        "utf8",
+      ),
+    );
+    expect(
+      (
+        await db.query(
+          "select has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') as anonymous_execute, has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') as client_execute",
+        )
+      ).rows,
+    ).toEqual([{ anonymous_execute: false, client_execute: false }]);
     expect(
       (
         await db.query(
