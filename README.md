@@ -65,7 +65,7 @@ Paid processing requires an authenticated estimate plus a separate confirmation 
 
 See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md) and [capture reliability details](docs/CAPTURE_RELIABILITY.md).
 
-The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the connected-account inspection, pending Supabase credential step, Vercel plan restriction, deployment adaptation, conservative testing limits, current model candidates and exact public variable names. Cloud deployment remains pending; paid processing is locked off by default.
+The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the migrated Sydney Supabase development project, protected Vercel Hobby staging build, conservative limits, model candidates and public variable names. The owner clarified personal hobby use. The backend still needs its Supabase secret and first Auth/admin account before healthy authenticated operation can be verified; paid processing stays locked off.
 
 ## Continuous mobile capture
 

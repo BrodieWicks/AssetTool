@@ -1,10 +1,10 @@
 # Verification and limitations
 
-Implementation verified on 30 November 2026 using synthetic data, Node.js 24 on Windows, Expo SDK 58, Chromium, SQLite and embedded PostgreSQL. No paid AI request was sent and no cloud deployment was performed.
+Implementation verified on 30 November 2026 using synthetic data, Node.js 24 on Windows, Expo SDK 58, Chromium, SQLite and embedded PostgreSQL. Hosted Supabase migrations/configuration and a protected Vercel staging/preview build are now applied. No paid AI request was sent. The backend still requires its secret before healthy authenticated cloud operation can be verified.
 
 Current local results: **56 automated tests and 16 desktop/mobile browser tests pass**; capture reliability is described in CAPTURE_RELIABILITY.md. Production web export passed again for cloud preparation. Android/iOS Hermes exports, dependency compatibility and zero audit advisories were verified on the previous implementation. Bundle compilation is not a native installation or hardware test.
 
-The [cloud development handover](CLOUD_DEVELOPMENT_HANDOVER.md) records current cloud state. All four migrations and four templates are now applied to the dedicated Sydney Supabase project; all nine application tables have RLS and the evidence bucket is private. The fourth migration restricts the optional auto-RLS event-trigger helper's API execution, with embedded PostgreSQL coverage. Authenticated cloud flows and the synthetic hosted verifier still await an Auth user and the Vercel backend secret. The owner clarified personal hobby use; no paid hosting upgrade is needed for that prototype.
+The [cloud development handover](CLOUD_DEVELOPMENT_HANDOVER.md) records current cloud state. All four migrations and four templates are applied to the Sydney Supabase project; all nine application tables have RLS and the evidence bucket is private. The fourth migration restricts the optional auto-RLS helper's API execution. Vercel build, HTTPS/routing, module/native dependency startup and protection were exercised. The function deliberately returns a generic 503 until its backend secret is configured. `npm run check` also compiles and smoke-tests emitted Node ES modules; authenticated cloud flows and the hosted verifier await an Auth user and that secret. Hobby is used for the owner's clarified personal prototype.
 
 [GitHub Actions validation](https://github.com/BrodieWicks/AssetTool/actions/runs/46238786781) also passed on implementation commit `e69485b`: clean install, TypeScript, all automated tests, desktop/mobile browser tests and production web export on Ubuntu/Node 24.
 
@@ -37,11 +37,11 @@ Run `npm run check` and `npm run test:e2e` for authoritative current results. Th
 ## Untested external functionality
 
 - Actual Android/iOS installation/build, camera, microphone, device SQLite, OS secure token persistence, permission denial and app lifecycle interruptions on physical hardware. Mobile browser emulation is not a native device test.
-- Real Supabase Auth/session expiry, deployed RLS/storage integration, resumable networking against hosted storage, large historical sync and organisation provisioning against a hosted project. SQL policies are exercised in embedded PostgreSQL with emulated Supabase schemas, not a complete Supabase installation.
+- Real Supabase Auth/session expiry, authenticated RLS/storage integration, resumable networking against hosted storage and large historical sync. Hosted migrations, grants, RLS flags, private bucket configuration and development organisation/settings were verified; the first Auth user/admin membership and authenticated cloud flows remain pending.
 - Actual OpenAI vision, transcription, model capability compatibility, billed token quantities, provider data retention and invoice-level accuracy. Adapter requests are tested with fake HTTP responses. Models/prices require explicit operator configuration and a capped live validation run.
 - Physical microphone recording and decoding of real M4A/WebM files. The audio capture path, server duration parsing and provider contract are implemented, but need device/media integration testing.
 - Native PDF creation/sharing/printing and long-report page breaks. Browser tests verify generated report HTML, escaping, provenance labels, original evidence references and export popup; they do not verify a physical print or device PDF pagination.
-- Hosted backend deployment, HTTPS, production backups, disaster recovery, performance/load tests and independent security review. Remote CI has passed as linked above; it uses synthetic data and no cloud credentials.
+- Healthy authenticated hosted backend operation, production backups, disaster recovery, performance/load tests and independent security review. A protected Vercel development build now loads and returns an expected generic 503 for its missing service secret; HTTPS, routing and protection were exercised. Remote CI uses synthetic data and no cloud credentials.
 
 ## Deliberate V1 limits
 
@@ -60,4 +60,4 @@ The previous core workflow has been tested on a physical iPhone by the user. New
 
 ## Capture reliability revision
 
-The iOS failure was traced to unawaited SDK 58 copy/write promises. Atomic staged writes, file validation, stable URI resolution, a SQLite/IndexedDB capture journal and explicit derivative preparation are implemented. Native SDK operations are tested through asynchronous mocks; native image decoding, sandbox relocation and crash recovery still need physical iPhone checks. No paid OpenAI request or hosted cloud deployment was performed. See [capture details](CAPTURE_RELIABILITY.md) and [Windows live setup](WINDOWS_LIVE_SETUP.md).
+The iOS failure was traced to unawaited SDK 58 copy/write promises. Atomic staged writes, file validation, stable URI resolution, a SQLite/IndexedDB capture journal and explicit derivative preparation are implemented. Native SDK operations are tested through asynchronous mocks; native image decoding, sandbox relocation and crash recovery still need physical iPhone checks. No paid OpenAI request was performed. Current hosted setup is recorded in the cloud handover; see also [capture details](CAPTURE_RELIABILITY.md) and [Windows live setup](WINDOWS_LIVE_SETUP.md).

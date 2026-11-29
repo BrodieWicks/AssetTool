@@ -2,7 +2,7 @@
 
 ## Current state
 
-Cloud database setup is now applied; the Vercel preview is being prepared and still needs its backend secret. No subscriptions were upgraded, credits purchased, paid AI requests sent, or unrelated projects changed. The owner clarified that this is a **personal, non-commercial hobby prototype**, so it uses Vercel Hobby. Source changes are on `codex/cloud-development-setup`; `main` remains unchanged.
+Cloud database setup is applied and the Vercel development deployment is built. Its backend secret is still missing, so it deliberately returns a generic **503 configuration incomplete** response. No subscriptions were upgraded, credits purchased, paid AI requests sent, or unrelated projects changed. The owner clarified that this is a **personal, non-commercial hobby prototype**, so it uses Vercel Hobby. Source changes are on `codex/cloud-development-setup`; `main` remains unchanged.
 
 Current resources:
 
@@ -12,6 +12,13 @@ Current resources:
 - All **four** migrations and four templates are applied. All nine application tables have RLS enabled, and `inspection-evidence` is private with a 25 MiB limit. Cloud migration history versions were aligned with the checked-in filenames so later CLI pushes do not repeat applied DDL.
 - The optional Supabase auto-RLS event-trigger helper had unnecessary API execution grants. A fourth migration removed them without disabling automatic RLS. The remaining [advisor warning](https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable) covers the two intentionally authenticated, membership-checked functions `member_role` and `save_inspection`; anonymous execution and client accounting RPCs remain denied.
 - Vercel Preview/Development variables are configured for Supabase mode, URL, localhost CORS, paid-processing lock and all five conservative ceilings. **The Supabase backend secret is not yet entered.** OpenAI is unset, and Production has no application credentials.
+- [Development backend](https://impulse-inspect-dev-brodies-projects-42b5a416.vercel.app), deployment `dpl_6mQkL1PmkfH2ZovoN5C7Yz8JuYrG`, code commit `3041f04`, target **staging**, runtime environment **preview**, configured region **syd1**, Node **24.x**. Build is READY; the actual function loads its ES modules/native dependencies and responds with the expected generic 503 until its missing key is entered. Ordinary unauthenticated access redirects through Vercel protection. No production release was completed.
+
+## Owner's remaining Vercel step
+
+The browser form is prepared with key `SUPABASE_SERVICE_ROLE_KEY`, type **Secret**, environment **Preview only**; Production is unselected. In the [Supabase API Keys page](https://supabase.com/dashboard/project/upijkvzhlxxppnshowdy/settings/api-keys), copy **Secret keys → default** (the `sb_secret_` key, not the publishable key). Paste it directly into the prepared [Vercel environment variable form](https://vercel.com/brodies-projects-42b5a416/impulse-inspect-dev/settings/environment-variables) and save. Do not reveal or paste it into chat. The existing variable name accepts the modern backend secret key. No new key or paid integration is required.
+
+After the owner returns control, redeploy **staging** explicitly and verify health/auth/database connectivity. Do not ask the owner to deploy Production. OpenAI remains unset and `AI_ALLOW_PAID_PROCESSING=false`. The development organisation still needs its first Auth user/admin membership, and native access through Vercel protection remains a separate unresolved testing step.
 
 Vercel's [current terms, section 4](https://vercel.com/legal/terms) restrict Hobby to personal or non-commercial use. The owner explicitly clarified that this is a hobby task, and the development environment uses **Hobby without an upgrade**. Commercial use later would need an eligible arrangement; [Pro currently starts at USD 20/month plus applicable usage and taxes](https://vercel.com/pricing). No trial or upgrade was started, and the other projects were not modified.
 
@@ -29,6 +36,7 @@ Vercel's [current terms, section 4](https://vercel.com/legal/terms) restrict Hob
 - The administrator UI shows the deployment paid-processing lock. Secrets are never accepted by the mobile UI.
 - A third migration declares service-role table permissions explicitly and removes unnecessary anonymous/client grants. This supports new Supabase projects with automatic grants disabled, without weakening existing RLS or service-only accounting functions.
 - A fourth migration restricts execution of Supabase's optional auto-RLS event-trigger helper; it is not an app RPC. Tests cover projects with that helper present, and the conditional migration also works when it is absent. Node is pinned to `24.x` in both package metadata and Vercel settings so the platform's newer default cannot select an untested major version.
+- The backend uses ES modules and explicit `.js` relative specifiers so emitted Node code can load the ESM-only audio library. `npm run check` now also compiles with NodeNext and runs an offline emitted-server smoke check, catching failures that the Expo/tsx resolver can hide. The Vercel build no longer reports the earlier import/type errors.
 
 The implementation uses the standard Node function entrypoint rather than relocating or rebuilding the Expo application. Vercel also [supports Fastify directly](https://vercel.com/docs/frameworks/backend/fastify), but the existing server entrypoint was outside its automatic detection locations.
 
@@ -40,7 +48,9 @@ Sequential large-inspection processing is not a durable background job. The dead
 
 A Vercel-authenticated preview is suitable for browser verification but native Expo requests do not inherit a browser login. Never put a Vercel bypass secret/share token in an `EXPO_PUBLIC_` variable. Before physical-iPhone cloud testing, provide a preview access method appropriate for native clients while retaining Supabase JWT and organisation checks. Any material reduction in deployment protection needs owner approval. The local Windows backend remains available for development meanwhile.
 
-Linux Sharp/native-module packaging, Vercel routing/build, real HTTPS, cold starts, memory/concurrency, deployment protection and hosted persistence remain unverified until an approved preview exists. The Node bridge was exercised over actual loopback HTTP without network credentials; that is not a Vercel deployment test.
+Vercel build, HTTPS, entrypoint routing, Node module/native dependency startup and deployment protection are now exercised. The function returns its own generic 503 because the service secret is absent. Health 200, authenticated database/storage/sync/processing, cold-start performance, concurrency/memory load and native access remain unverified. The build takes place in Vercel's build region; runtime is configured for Sydney. No sensitive evidence was processed.
+
+Use explicit API target `staging` for this development project. Omitting target on the first API attempt unexpectedly selected Production; that attempt was cancelled before build completion, with no Production credentials present. A successful staging record is reported by runtime logs as environment `preview`. Do not rely on the connector documentation's omitted-target default for future deployments.
 
 ## Current model candidates and costs
 
@@ -95,7 +105,7 @@ The **complete public Expo variable set** is:
 EXPO_PUBLIC_MODE=supabase
 EXPO_PUBLIC_SUPABASE_URL=https://upijkvzhlxxppnshowdy.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=ACTUAL_PUBLIC_PUBLISHABLE_OR_ANON_KEY
-EXPO_PUBLIC_API_URL=ACTUAL_REACHABLE_BACKEND_URL
+EXPO_PUBLIC_API_URL=https://impulse-inspect-dev-brodies-projects-42b5a416.vercel.app
 ```
 
 These names are exact. The public publishable key is available in this Supabase project's API settings; it has not been committed. Backend connectivity still awaits the server-only secret and preview verification. No service-role/OpenAI/Vercel bypass key belongs here. For same-Wi-Fi Windows testing only, the backend URL is `http://YOUR_PC_WIFI_IPV4:8787`; `localhost` on the phone means the phone itself. Public variables are compiled into Expo; restart Metro after changes.
@@ -142,6 +152,6 @@ Retest on the physical iPhone: rapid photos and “Photo attached”, multiple v
 
 Passed locally: **56 automated tests**, TypeScript, **16 desktop/mobile browser tests**, and production web export. Embedded PostgreSQL applies all four migrations and seed and exercises grants/RLS/private storage/accounting/reconciliation. The existing two migrations remain unchanged. New tests exercise backend paid lock and ceilings, pre-download recording limits, reasoning configuration/cache identity, safe pause/reuse of completed transcription, the optional auto-RLS helper restriction and Node function health/401 behaviour without filesystem writes.
 
-Verified against hosted Supabase: migration history, seeded templates, all nine RLS flags, private bucket configuration, explicit role grants and advisory review. The development organisation/settings exist. Still unverified: actual Auth/admin login, authenticated tenant/storage/sync behaviour, deployed backend connectivity, the new hosted verifier, Vercel build/Linux native packaging/runtime/protection, actual model/account availability and paid AI output/accounting, physical-device behaviour and native PDF pagination/sharing.
+Verified against hosted Supabase: migration history, seeded templates, all nine RLS flags, private bucket configuration, explicit role grants and advisory review. The development organisation/settings exist. Vercel development build, module startup, HTTPS/routing and protection were exercised, with expected generic 503 for missing credentials. Still unverified: healthy authenticated backend/database connectivity, actual Auth/admin login, authenticated tenant/storage/sync behaviour, the new hosted verifier, actual model/account availability and paid AI output/accounting, physical-device behaviour and native PDF pagination/sharing. Local 56 automated tests and all 16 browser tests pass, including after the module adaptation; the emitted Node smoke check passes.
 
 Expected current external expenditure: **$0 from this work**. Supabase [Free currently includes two active projects, 500 MB database, 1 GB storage and 5 GB egress, with pausing after one inactive week](https://supabase.com/pricing); evidence storage/retention will be the practical limit. Mock AI is $0. Commercial Vercel hosting would add the owner-approved plan/usage/tax cost described above. The OpenAI $2 application budget would be a lifetime testing cap after explicit approval, not a recurring subscription or purchased credits. Storage, bandwidth, hosting and tax are separate from the AI ledger.
