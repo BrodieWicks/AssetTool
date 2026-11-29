@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createConfiguredApp } from "../server/runtime";
+import { createConfiguredApp } from "../server/runtime.js";
 
 // A warm function reuses Fastify and the Supabase client. No listener, filesystem
 // writes, local demo authentication or process-local accounting in this deployment.

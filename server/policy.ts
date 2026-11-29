@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defaultSettings, type Settings } from "./config";
-import { ProcessingError } from "./store";
+import { defaultSettings, type Settings } from "./config.js";
+import { ProcessingError } from "./store.js";
 
 const ceilingKeys = [
   "organisationBudgetUsd",

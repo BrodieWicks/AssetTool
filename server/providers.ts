@@ -5,8 +5,8 @@ import {
   providerSuggestionSchema,
   type Observation,
   type Usage,
-} from "../src/domain";
-import type { Settings } from "./config";
+} from "../src/domain.js";
+import type { Settings } from "./config.js";
 
 export interface PhotoInput {
   id: string;

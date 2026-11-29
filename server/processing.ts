@@ -7,15 +7,15 @@ import {
   type Inspection,
   type Observation,
   type Usage,
-} from "../src/domain";
-import type { Settings } from "./config";
-import { ProcessingError, type Store, type Job } from "./store";
+} from "../src/domain.js";
+import type { Settings } from "./config.js";
+import { ProcessingError, type Store, type Job } from "./store.js";
 import {
   ProviderFailure,
   type AIProvider,
   type AudioInput,
   type PhotoInput,
-} from "./providers";
+} from "./providers.js";
 export interface PreparedEvidence {
   photos: PhotoInput[];
   audio: AudioInput[];

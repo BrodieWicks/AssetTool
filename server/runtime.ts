@@ -1,13 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { createApp } from "./app";
-import { environmentSettings } from "./config";
-import { MockProvider, OpenAIProvider } from "./providers";
-import { Processor } from "./processing";
-import { ProcessingError, SqliteStore, SupabaseStore } from "./store";
-import { DEMO_ORG } from "../src/domain";
-import { prepareEvidence } from "./evidence";
-import { environmentPolicy } from "./policy";
+import { createApp } from "./app.js";
+import { environmentSettings } from "./config.js";
+import { MockProvider, OpenAIProvider } from "./providers.js";
+import { Processor } from "./processing.js";
+import { ProcessingError, SqliteStore, SupabaseStore } from "./store.js";
+import { DEMO_ORG } from "../src/domain.js";
+import { prepareEvidence } from "./evidence.js";
+import { environmentPolicy } from "./policy.js";
 
 export async function createConfiguredApp() {
   const local = (process.env.SERVER_MODE || "local") === "local";

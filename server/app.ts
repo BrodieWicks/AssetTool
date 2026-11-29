@@ -2,16 +2,16 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { inspectionSchema, type Inspection } from "../src/domain";
-import { settingsSchema } from "./config";
-import { Processor, processingPlan, type PreparedEvidence } from "./processing";
-import { ProcessingError, type Store } from "./store";
+import { inspectionSchema, type Inspection } from "../src/domain.js";
+import { settingsSchema } from "./config.js";
+import { Processor, processingPlan, type PreparedEvidence } from "./processing.js";
+import { ProcessingError, type Store } from "./store.js";
 import {
   developmentPolicy,
   enforcePolicy,
   requestDeadline,
   type ProcessingPolicy,
-} from "./policy";
+} from "./policy.js";
 export interface Identity {
   organisationId: string;
   userId: string;

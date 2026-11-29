@@ -1,4 +1,4 @@
-import { createConfiguredApp } from "./runtime";
+import { createConfiguredApp } from "./runtime.js";
 
 async function main() {
   const app = await createConfiguredApp();

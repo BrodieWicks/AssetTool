@@ -2,9 +2,9 @@ import sharp from "sharp";
 import { parseBuffer } from "music-metadata";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Inspection, Observation } from "../src/domain";
-import type { PreparedEvidence } from "./processing";
-import { ProcessingError } from "./store";
+import type { Inspection, Observation } from "../src/domain.js";
+import type { PreparedEvidence } from "./processing.js";
+import { ProcessingError } from "./store.js";
 
 export async function prepareEvidence(
   db: SupabaseClient,
