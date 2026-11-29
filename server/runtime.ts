@@ -51,6 +51,19 @@ export async function createConfiguredApp() {
     store,
     processor,
     policy: environmentPolicy(),
+    readiness: async () => {
+      if (!supabase) {
+        await store.usage(DEMO_ORG);
+        return;
+      }
+      // This table has no anonymous grant. A successful bounded server-side read
+      // verifies the deployed credential's database access without returning data.
+      const { error } = await supabase
+        .from("ai_settings")
+        .select("organisation_id")
+        .limit(1);
+      if (error) throw new Error("Supabase connectivity is unavailable.");
+    },
     authenticate: async (token, org) => {
       if (!supabase) {
         if (token !== "local-demo" || org !== DEMO_ORG)

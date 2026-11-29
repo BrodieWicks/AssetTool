@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { inspectionSchema, type Inspection } from "../src/domain.js";
 import { settingsSchema } from "./config.js";
-import { Processor, processingPlan, type PreparedEvidence } from "./processing.js";
+import {
+  Processor,
+  processingPlan,
+  type PreparedEvidence,
+} from "./processing.js";
 import { ProcessingError, type Store } from "./store.js";
 import {
   developmentPolicy,
@@ -21,6 +25,7 @@ export interface AppDependencies {
   store: Store;
   processor: Processor;
   policy?: ProcessingPolicy;
+  readiness?: () => Promise<void>;
   authenticate: (token: string, org: string) => Promise<Identity>;
   loadInspection: (id: string, identity: Identity) => Promise<Inspection>;
   prepare: (
@@ -77,6 +82,19 @@ export async function createApp(d: AppDependencies) {
     status: "ok",
     service: "impulse-inspect",
   }));
+  app.get("/ready", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      if (!d.readiness) throw new Error("Readiness is not configured.");
+      await d.readiness();
+      return { status: "ready", service: "impulse-inspect" };
+    } catch {
+      return reply.status(503).send({
+        error: "backend_unavailable",
+        message: "Backend connectivity check failed.",
+      });
+    }
+  });
   const requestSchema = z
     .object({
       organisationId: z.uuid(),

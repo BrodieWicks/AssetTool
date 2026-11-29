@@ -28,6 +28,49 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("checks readiness without provider calls and hides database error details", async () => {
+  const inspection = newInspection(randomUUID());
+  const store = new SqliteStore(":memory:", defaultSettings);
+  const provider = new MockProvider();
+  const analyse = vi.spyOn(provider, "analyse");
+  const readiness = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const app = await createApp({
+    store,
+    processor: new Processor(store, () => provider),
+    readiness,
+    authenticate: async () => ({
+      organisationId: inspection.organisationId,
+      userId: randomUUID(),
+      role: "admin",
+    }),
+    loadInspection: async () => inspection,
+    prepare: async () => ({ photos: [], audio: [] }),
+  });
+  try {
+    expect(
+      (await app.inject({ method: "GET", url: "/health" })).statusCode,
+    ).toBe(200);
+    expect(readiness).not.toHaveBeenCalled();
+    const ready = await app.inject({ method: "GET", url: "/ready" });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.headers["cache-control"]).toBe("no-store");
+    readiness.mockRejectedValue(
+      new Error("Sensitive connection details must stay private"),
+    );
+    const failed = await app.inject({ method: "GET", url: "/ready" });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.json()).toEqual({
+      error: "backend_unavailable",
+      message: "Backend connectivity check failed.",
+    });
+    expect(analyse).not.toHaveBeenCalled();
+    expect(await store.usage(inspection.organisationId)).toHaveLength(0);
+  } finally {
+    await app.close();
+    store.db.close();
+  }
+});
+
 it("keeps the configured development budget and requires a deployment opt-in for paid processing", () => {
   vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "false");
   const policy = environmentPolicy();
