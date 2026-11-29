@@ -1,5 +1,7 @@
 # Setup and operations
 
+For exact Windows Command Prompt instructions, hosted Supabase, separate backend secrets and Expo Go Wi-Fi setup, use [WINDOWS_LIVE_SETUP.md](WINDOWS_LIVE_SETUP.md).
+
 ## 1. Local development
 
 ```sh
@@ -71,7 +73,7 @@ No paid model is preselected and prices are not hard-coded. Verify current capab
 
 For new models, validate the conservative image/text reservation assumptions in `budgetUpperBound` and output-token support using a tightly capped test organisation before rollout. Prices are estimates, not a provider invoice. Synthetic image stubs require mock processing and are rejected in paid mode. Use a separately created non-synthetic test inspection when validating actual API integration.
 
-Capture original photo/audio evidence, finish, synchronise, then press **Request AI processing**. Only that action invokes the backend. Each AI suggestion is unverified until the inspector approves a manually editable finding. Audio transcriptions remain labelled unverified. Voice notes can describe customer/site details, but V1 does not automatically fill metadata fields from transcripts; keyboard dictation is available where the OS supports it.
+Capture original photo/audio evidence, finish, synchronise, then press **Request AI processing**. An estimate/preparation step invokes the backend without dispatching a provider; a separate paid confirmation is required before OpenAI processing. Each AI suggestion is unverified until the inspector approves a manually editable finding. Audio transcriptions remain labelled unverified. Voice notes can describe customer/site details, but V1 does not automatically fill metadata fields from transcripts; keyboard dictation is available where the OS supports it.
 
 ## 4. Templates
 

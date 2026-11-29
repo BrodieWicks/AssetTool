@@ -19,6 +19,8 @@ flowchart LR
 
 ## Local capture and synchronisation
 
+The capture reliability revision is detailed in [CAPTURE_RELIABILITY.md](CAPTURE_RELIABILITY.md), including the awaited SDK operations, capture-intent journal, stable native URIs and deferred derivatives.
+
 Native `src/storage.ts` creates a versioned SQLite database per authenticated user and organisation; the web implementation uses IndexedDB. Previously authenticated native users retain cached organisation context for offline capture after reopening the app; synchronisation still requires server-validated membership. Every save increments a local version and sets a durable dirty flag. Records retain remote revision, attempts, error and next eligible background retry time. V1 drains the queue on explicit synchronisation; a manual retry intentionally overrides backoff. No background AI or background upload scheduler runs.
 
 `syncInspection` creates the parent inspection, acknowledges its remote revision, uploads immutable originals/AI derivatives to deterministic paths, inserts evidence manifests, then revision-checks the final document. Retrying an interrupted upload checks existing bytes rather than overwriting them. An acknowledgement clears the queue only if no local edits occurred during upload. A revision conflict retains local changes and surfaces an error; V1 does not automatically merge conflicting devices. The remote is never silently overwritten.
@@ -33,9 +35,9 @@ The current schema stores the editable inspection as a versioned JSON document, 
 
 The OpenAI REST adapter uses Responses with strict JSON Schema and a bounded output, and Transcriptions for speech. All secrets are server-only environment/deployment secrets. Provider response storage is disabled for Responses requests. These request settings do not replace the operator's provider data-retention agreement. Provider errors and evidence bodies are not returned to the client or logged by the default HTTP logger.
 
-Category and image-usability suggestions carry observation/evidence references and `reviewRequired: true`. The server rejects extra properties, missing/foreign evidence IDs, invalid enums, invalid JSON and any altered source quote. Inspection context is treated as untrusted data in the prompt. A schema cannot establish factual truth; the narrow verbatim-text contract removes free-form AI findings from V1. Image usability remains an unverified AI judgement. Voice transcripts never become findings automatically.
+Structured suggestions retain the exact source quote and add evidence-linked professional descriptions, likely asset types, categories, proposed groups/sections, summaries and follow-ups. All remain unverified drafts. Original text, audio and unverified transcripts remain separate. The server validates JSON/schema, source quotes and evidence IDs, rejects unsupported measurements/restricted conclusions, and treats context as untrusted data. Schema validation cannot establish visual truth; inspectors must verify and explicitly approve findings. Transcripts never become approved findings automatically.
 
-Every processing call is an explicit POST with an inspection ID; request payloads cannot contain credentials, model overrides or uploaded file URLs. The service authenticates the JWT with Supabase and verifies organisation membership, loads the persisted snapshot itself, validates it, verifies manifests, and downloads private evidence using server credentials. Viewer roles cannot process, edit or administer.
+Paid processing is an explicit estimate followed by confirmation of the snapshot/settings/target fingerprint. Every processing call is an explicit POST with an inspection ID; request payloads cannot contain credentials, model overrides or uploaded file URLs. The service authenticates the JWT with Supabase and verifies organisation membership, loads the persisted snapshot itself, validates it, verifies manifests, and downloads private evidence using server credentials. Viewer roles cannot process, edit or administer.
 
 ## Idempotency, reservations and costs
 

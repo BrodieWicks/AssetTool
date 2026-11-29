@@ -20,7 +20,8 @@ export async function syncInspection(
     if (ev.synthetic) continue;
     const prefix = `${document.organisationId}/${document.id}/${ev.id}`;
     ev.originalPath = `${prefix}/original.${ev.kind === "photo" ? "jpg" : ev.mimeType.includes("webm") ? "webm" : "m4a"}`;
-    ev.aiPath = ev.kind === "photo" ? `${prefix}/ai.jpg` : null;
+    // Keep immutable legacy manifest paths; new captures sync originals independently.
+    ev.aiPath = ev.aiPath || null;
   }
   let revision = record.remoteRevision;
   try {
@@ -57,6 +58,10 @@ export function supabaseTransport(
       for (const ev of remote.observations.flatMap((o) => o.evidence)) {
         ev.originalUri = "";
         ev.aiUri = null;
+        if (ev.kind === "photo" && !ev.aiPath) {
+          ev.preparation = "pending";
+          ev.preparationError = null;
+        }
       }
       const { data, error } = await db.rpc("save_inspection", {
         p_document: remote,

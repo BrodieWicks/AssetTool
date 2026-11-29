@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm test",
     "export:web": "expo export --platform web",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "server:configured": "tsx --env-file=.env.server server/index.ts",
+    "provision:org": "tsx --env-file=.env.server scripts/provision-org.ts"
   },
   "engines": {
     "node": ">=24.3.0"

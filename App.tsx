@@ -49,10 +49,17 @@ import {
   sha256,
   exportReport,
   writeBytes,
+  resolveFileUri,
+  retainedUri,
+  validatePhoto,
 } from "./src/files";
 import { apiRequest, liveMode, supabase } from "./src/supabase";
 import { supabaseTransport, syncInspection } from "./src/sync";
 import CaptureCamera from "./src/CaptureCamera";
+import { draftGroups } from "./src/report";
+import { persistPhoto, recoverPhotos } from "./src/photoCapture";
+import { deviceReading, recentLocation } from "./src/captureLocation";
+import { prepareInspection } from "./src/preparation";
 import Admin from "./src/Admin";
 import CaptureDock from "./src/CaptureDock";
 import {
@@ -73,7 +80,7 @@ function AudioEvidence({
   uri: string;
   disabled?: boolean;
 }) {
-  const player = useAudioPlayer(uri);
+  const player = useAudioPlayer(resolveFileUri(uri));
   return (
     <Button
       title="Play voice note"
@@ -120,6 +127,24 @@ function Workspace() {
       configuration?: { brand?: string; reportTitle?: string };
     }[]
   >([...templates]);
+  const locationCache = useRef<EvidenceLocation | null>(null);
+  const photoIO = {
+    retain: retainFile,
+    read: readBytes,
+    hash: sha256,
+    validate: validatePhoto,
+  };
+  const [progress, setProgress] = useState("");
+  const [costReview, setCostReview] = useState<{
+    quote: any;
+    targetId?: string;
+    updatedAt: string;
+  } | null>(null);
+  const acceptedQuote = useRef<{
+    fingerprint: string;
+    updatedAt: string;
+    targetId?: string;
+  } | null>(null);
   const [camera, setCamera] = useState(false);
   const [userId, setUserId] = useState(liveMode ? "" : "demo");
   const [memberships, setMemberships] = useState<
@@ -225,6 +250,13 @@ function Workspace() {
         if (!active) return;
         setStore(local);
         storeRef.current = local;
+        const recoveryFailures = await recoverPhotos(local, photoIO);
+        if (!active) return;
+        if (recoveryFailures.length)
+          setMessage(
+            recoveryFailures.length +
+              " interrupted photo capture(s) need recovery. Use Retry captured photos.",
+          );
         setRecords(await local.list());
         setSaveState("All changes saved on this device");
       })
@@ -461,46 +493,112 @@ function Workspace() {
       hide.remove();
     };
   }, []);
-  async function captureLocation(): Promise<EvidenceLocation | null> {
+  useEffect(() => {
+    if (page !== "capture") return;
+    let alive = true;
+    let watch: Location.LocationSubscription | undefined;
+    const remember = (
+      r: Location.LocationObject,
+      provenance: "recent-device-reading" | "device-reading",
+    ) => {
+      if (alive) locationCache.current = deviceReading(r, provenance);
+    };
+    void (async () => {
+      try {
+        const p = await Location.requestForegroundPermissionsAsync();
+        if (!p.granted || !alive) return;
+        const last = await Location.getLastKnownPositionAsync({
+          maxAge: 120000,
+        });
+        if (last) remember(last, "recent-device-reading");
+        if (!alive) return;
+        watch = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 5000,
+            distanceInterval: 5,
+          },
+          (r) => remember(r, "device-reading"),
+        );
+        if (!alive) watch.remove();
+      } catch {}
+    })();
+    return () => {
+      alive = false;
+      watch?.remove();
+      locationCache.current = null;
+    };
+  }, [page, org]);
+  async function retryCapturedPhotos() {
+    if (!store) return;
+    setBusy(true);
     try {
-      const p = await Location.requestForegroundPermissionsAsync();
-      if (!p.granted) return null;
-      const result = await Promise.race([
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
-      ]);
-      return result
-        ? {
-            latitude: result.coords.latitude,
-            longitude: result.coords.longitude,
-            accuracy: result.coords.accuracy,
-          }
-        : null;
-    } catch {
-      return null;
+      const failures = await recoverPhotos(store, photoIO);
+      const rows = await store.list();
+      setRecords(rows);
+      const row = rows.find((r) => r.document.id === currentRef.current?.id);
+      if (row) {
+        currentRef.current = row.document;
+        setCurrent(row.document);
+        draftRef.current = null;
+        setDraft(null);
+      }
+      setMessage(
+        failures.length
+          ? failures.length +
+              " capture(s) still need their original source. Keep app data and retry."
+          : "Captured photographs recovered.",
+      );
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function prepareCurrent() {
+    if (!store || !currentRef.current) return;
+    setBusy(true);
+    try {
+      await flushWrites();
+      const result = await prepareInspection(
+        store,
+        currentRef.current.id,
+        resizePhoto,
+        setProgress,
+      );
+      currentRef.current = result.document;
+      setCurrent(result.document);
+      setRecords(await store.list());
+      setMessage(
+        result.failures.length
+          ? result.failures.length +
+              " derivatives failed. Originals remain saved; retry preparation."
+          : "Image preparation complete. No transcription or AI was requested.",
+      );
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+      setProgress("");
     }
   }
   async function capturePhoto(
     photo: { uri: string; width: number; height: number },
     timestamp: string,
+    captureId: string,
   ) {
-    if (observation && observation.evidence.length >= 20)
-      throw new Error(
-        "This observation supports up to 20 attachments. Save & Next to continue.",
-      );
-    setCaptureFeedback("Saving photo on this device…");
-    const target = observation?.id;
-    if (!target) throw new Error("Choose an observation first.");
-    const id = randomUUID();
-    const locationRequest = captureLocation();
-    const originalUri = await retainFile(photo.uri, id, "jpg");
-    const aiUri = await resizePhoto(originalUri, id, photo.width, photo.height);
-    const location = await locationRequest;
+    if (!store || !currentRef.current || !observation)
+      throw new Error("Choose an observation first.");
+    if (observation.evidence.length >= 20)
+      throw new Error("Save & Next to add more evidence.");
+    setCaptureFeedback("Saving original photo on this device…");
+    await flushWrites();
+    const location = recentLocation(locationCache.current);
     const evidence: Evidence = {
-      id,
+      id: captureId,
       kind: "photo",
-      originalUri,
-      aiUri,
+      originalUri: retainedUri(captureId, "jpg"),
+      aiUri: null,
       width: photo.width,
       height: photo.height,
       capturedAt: timestamp,
@@ -509,24 +607,32 @@ function Workspace() {
       mimeType: "image/jpeg",
       originalPath: null,
       aiPath: null,
-      sha256: await sha256(await readBytes(originalUri)),
+      sha256: "",
       synthetic: false,
+      preparation: "pending",
+      preparationError: null,
     };
-    const o =
-      draftRef.current ||
-      currentRef.current?.observations.find((x) => x.id === target);
-    if (!o) throw new Error("Observation was closed.");
-    updateObservation(target, { evidence: [...o.evidence, evidence] }, true);
-    await flushWrites();
-    setCaptureFeedback("Photo attached");
+    const document = await persistPhoto(
+      {
+        id: captureId,
+        inspectionId: currentRef.current.id,
+        observation: { ...observation },
+        evidence,
+        sourceUri: photo.uri,
+      },
+      store,
+      photoIO,
+    );
+    draftRef.current = null;
+    setDraft(null);
+    currentRef.current = document;
+    setCurrent(document);
+    setRecords(await store.list());
+    setSaveState("All changes saved on this device");
+    setCaptureFeedback("Photo attached · original saved · preparation pending");
     void Haptics.notificationAsync(
       Haptics.NotificationFeedbackType.Success,
     ).catch(() => {});
-    setMessage(
-      location
-        ? "Original and AI copy saved. Location includes the device-reported accuracy."
-        : "Original and AI copy saved. Location unavailable for this photograph.",
-    );
   }
   async function startRecording() {
     if (!observation || !current || voiceLock.current) return;
@@ -671,6 +777,11 @@ function Workspace() {
             .find((e) => e.id === ev.id);
           ev.originalUri = existing?.originalUri || "";
           ev.aiUri = existing?.aiUri || null;
+          if (ev.kind === "photo") {
+            ev.preparation =
+              existing?.preparation || (ev.aiUri ? "ready" : "pending");
+            ev.preparationError = existing?.preparationError || null;
+          }
           for (const variant of ["original", "ai"] as const) {
             const path = variant === "original" ? ev.originalPath : ev.aiPath;
             if (!path || (variant === "original" ? ev.originalUri : ev.aiUri))
@@ -724,7 +835,7 @@ function Workspace() {
       setMessage("Finish the inspection before processing.");
       return;
     }
-    if (regenerate && targetId) {
+    if (regenerate && targetId && !acceptedQuote.current) {
       snapshot = {
         ...snapshot,
         observations: snapshot.observations.map((o) =>
@@ -738,6 +849,13 @@ function Workspace() {
     try {
       await flushWrites();
       snapshot = currentRef.current!;
+      if (
+        acceptedQuote.current &&
+        acceptedQuote.current.updatedAt !== snapshot.updatedAt
+      ) {
+        acceptedQuote.current = null;
+        throw new Error("Inspection changed; request a fresh cost estimate.");
+      }
       if (!liveMode) {
         const observations = snapshot.observations.map((o) =>
           !targetId || o.id === targetId
@@ -763,16 +881,50 @@ function Workspace() {
           "Mock draft ready · $0 API spend. Photos and speech were not analysed.",
         );
       } else {
+        if (!acceptedQuote.current) {
+          setProgress("Preparing saved originals; no paid request sent");
+          const prepared = await prepareInspection(
+            store,
+            snapshot.id,
+            resizePhoto,
+            setProgress,
+          );
+          snapshot = prepared.document;
+          currentRef.current = snapshot;
+          setCurrent(snapshot);
+        }
+        setProgress("Synchronising original evidence");
         await syncInspection(
           store,
           snapshot.id,
           supabaseTransport(supabase!, readBytes, sha256),
+        );
+        if (!acceptedQuote.current) {
+          setProgress("Estimating provider usage; no paid request sent");
+          const quote = await apiRequest("/estimate", org, {
+            method: "POST",
+            body: JSON.stringify({
+              organisationId: org,
+              inspectionId: snapshot.id,
+              ...(targetId ? { observationId: targetId } : {}),
+            }),
+          });
+          if (quote.provider !== "mock") {
+            setCostReview({ quote, targetId, updatedAt: snapshot.updatedAt });
+            return;
+          }
+        }
+        setProgress(
+          "Processing requested evidence. Keep this screen open; requests use the durable job cache.",
         );
         const result = await apiRequest("/process", org, {
           method: "POST",
           body: JSON.stringify({
             organisationId: org,
             inspectionId: snapshot.id,
+            ...(acceptedQuote.current
+              ? { quoteFingerprint: acceptedQuote.current.fingerprint }
+              : {}),
             ...(targetId ? { observationId: targetId } : {}),
           }),
         });
@@ -809,7 +961,9 @@ function Workspace() {
     } catch (e) {
       errorMessage(e);
     } finally {
+      acceptedQuote.current = null;
       setBusy(false);
+      setProgress("");
     }
   }
   async function signIn() {
@@ -975,6 +1129,11 @@ function Workspace() {
           ref={captureScroll}
           keyboardShouldPersistTaps="handled"
         >
+          {!!progress && (
+            <View accessibilityLiveRegion="polite" style={appStyles.notice}>
+              <Text style={styles.body}>{progress}</Text>
+            </View>
+          )}
           {!!message && (
             <View accessibilityRole="alert" style={appStyles.notice}>
               <Text style={[styles.body, { color: colors.ink }]}>
@@ -1322,7 +1481,11 @@ function Workspace() {
                               onPress={() => setPreview(ev)}
                             >
                               <Image
-                                source={{ uri: ev.aiUri || ev.originalUri }}
+                                source={{
+                                  uri: resolveFileUri(
+                                    ev.aiUri || ev.originalUri,
+                                  ),
+                                }}
                                 style={{ height: 155, borderRadius: 8 }}
                                 accessibilityLabel="Captured inspection evidence"
                               />
@@ -1345,11 +1508,33 @@ function Workspace() {
                         </Text>
                         <Text style={[styles.body, { fontSize: 10 }]}>
                           {ev.location
-                            ? `${ev.location.latitude.toFixed(5)}, ${ev.location.longitude.toFixed(5)} · ±${ev.location.accuracy?.toFixed(0) ?? "?"} m`
+                            ? `${ev.location.latitude.toFixed(5)}, ${ev.location.longitude.toFixed(5)} · device accuracy ±${ev.location.accuracy?.toFixed(0) ?? "?"} m`
                             : "Location unavailable"}
                         </Text>
                         <Text selectable style={[styles.body, { fontSize: 9 }]}>
-                          Evidence {ev.id}
+                          {ev.location
+                            ? "Device position · " +
+                              (ev.location.timestamp ||
+                                "reading time unavailable") +
+                              " · " +
+                              (ev.location.provenance ||
+                                "legacy-device-reading") +
+                              (ev.location.accuracy === null
+                                ? " · accuracy unknown"
+                                : ev.location.accuracy > 50
+                                  ? " · low accuracy"
+                                  : "") +
+                              " · not a precise asset location\n"
+                            : ""}
+                          {ev.kind === "photo"
+                            ? "Preparation: " +
+                              (ev.preparation ||
+                                (ev.aiUri ? "ready" : "pending"))
+                            : ""}
+                          {ev.preparationError
+                            ? " · " + ev.preparationError
+                            : ""}
+                          {"\n"}Evidence {ev.id}
                         </Text>
                         <Button
                           title={
@@ -1411,6 +1596,23 @@ function Workspace() {
               ) : null}
               {!editing && (
                 <View style={styles.row}>
+                  <Button
+                    title="Prepare images / retry"
+                    secondary
+                    disabled={
+                      !editor ||
+                      busy ||
+                      voiceActive ||
+                      current.status === "capturing"
+                    }
+                    onPress={() => void prepareCurrent()}
+                  />
+                  <Button
+                    title="Retry captured photos"
+                    secondary
+                    disabled={!editor || busy || voiceActive}
+                    onPress={() => void retryCapturedPhotos()}
+                  />
                   <Button
                     title="Synchronise inspection"
                     disabled={
@@ -1521,6 +1723,17 @@ function Workspace() {
                   }
                 />
               </View>
+              <View style={styles.card}>
+                <Text style={styles.h2}>
+                  Draft report structure · unverified grouping
+                </Text>
+                {draftGroups(current).map((g) => (
+                  <Text key={g.section + "|" + g.label} style={styles.body}>
+                    {g.section} / {g.label} · {g.observationIds.length}{" "}
+                    observation(s)
+                  </Text>
+                ))}
+              </View>
               {current.observations.map((o, index) => (
                 <View key={o.id} style={styles.card}>
                   <View
@@ -1552,6 +1765,47 @@ function Workspace() {
                       <Text style={styles.body}>
                         Suggested category: {o.suggestion.category}
                       </Text>
+                      {!!o.suggestion.professionalDescription && (
+                        <>
+                          <Text style={styles.body}>
+                            {o.suggestion.professionalDescription}
+                          </Text>
+                          <Text style={styles.body}>
+                            Likely asset:{" "}
+                            {o.suggestion.likelyAssetType || "Unknown"} ·
+                            Section: {o.suggestion.reportSection} · Group:{" "}
+                            {o.suggestion.groupLabel}
+                          </Text>
+                          <Text style={styles.body}>
+                            Draft executive summary:{" "}
+                            {o.suggestion.executiveSummary}
+                          </Text>
+                          <Text style={styles.body}>
+                            Follow-ups:{" "}
+                            {o.suggestion.followUpActions?.join("; ")}
+                          </Text>
+                          <Text style={styles.body}>
+                            Limitations: {o.suggestion.limitations?.join("; ")}
+                          </Text>
+                          <Text style={styles.body}>
+                            Supporting evidence:{" "}
+                            {o.suggestion.supportingEvidenceIds?.join(", ")}
+                          </Text>
+                          <Button
+                            title="Use AI draft for inspector editing"
+                            secondary
+                            disabled={!editor || busy}
+                            onPress={() =>
+                              updateObservation(o.id, {
+                                verifiedText:
+                                  o.suggestion!.professionalDescription || "",
+                                review: "pending",
+                                reviewedAt: null,
+                              })
+                            }
+                          />
+                        </>
+                      )}
                       {o.suggestion.evidenceChecks.map((c) => (
                         <Text
                           key={c.evidenceId}
@@ -1695,6 +1949,67 @@ function Workspace() {
           />
         )}
       </KeyboardAvoidingView>
+      {costReview && (
+        <Modal transparent onRequestClose={() => setCostReview(null)}>
+          <SafeAreaView
+            style={{
+              flex: 1,
+              backgroundColor: "#0008",
+              justifyContent: "center",
+              padding: 20,
+            }}
+          >
+            <View style={styles.card}>
+              <Text style={styles.h2}>Review processing expenditure</Text>
+              <Text style={styles.body}>
+                Provider: {costReview.quote.provider} · {costReview.quote.model}
+                {"\n"}Conservative maximum estimate: USD{" "}
+                {costReview.quote.estimatedUsd.toFixed(4)}
+                {"\n"}
+                {costReview.quote.newOperations} new operations ·{" "}
+                {costReview.quote.cachedOperations} cached{"\n"}Organisation
+                available: USD{" "}
+                {costReview.quote.organisationRemainingUsd.toFixed(4)}
+                {"\n"}Inspection available: USD{" "}
+                {costReview.quote.inspectionRemainingUsd.toFixed(4)}
+              </Text>
+              <Text style={styles.body}>
+                Estimates use configured prices. Reported tokens and measured
+                audio duration are recorded after processing. All descriptions
+                remain drafts.
+              </Text>
+              {(costReview.quote.blocked ||
+                costReview.quote.allowanceExceeded) && (
+                <Text style={styles.body}>
+                  Processing blocked: a usage limit or unresolved provider job
+                  requires attention.
+                </Text>
+              )}
+              <Button
+                title="Confirm paid processing"
+                disabled={
+                  costReview.quote.blocked || costReview.quote.allowanceExceeded
+                }
+                onPress={() => {
+                  const c = costReview;
+                  acceptedQuote.current = {
+                    fingerprint: c.quote.fingerprint,
+                    updatedAt: c.updatedAt,
+                    targetId: c.targetId,
+                  };
+                  setCostReview(null);
+                  void processInspection(c.targetId);
+                }}
+              />
+              <Button
+                title="Cancel processing"
+                secondary
+                onPress={() => setCostReview(null)}
+              />
+            </View>
+          </SafeAreaView>
+        </Modal>
+      )}
       {preview && (
         <Modal onRequestClose={() => setPreview(null)}>
           <SafeAreaView
@@ -1706,7 +2021,7 @@ function Workspace() {
             }}
           >
             <Image
-              source={{ uri: preview.originalUri }}
+              source={{ uri: resolveFileUri(preview.originalUri) }}
               resizeMode="contain"
               style={{ flex: 1 }}
               accessibilityLabel="Original photograph preview"
@@ -1723,9 +2038,9 @@ function Workspace() {
       )}
       {camera && (
         <CaptureCamera
-          onCapture={async (photo, timestamp) => {
+          onCapture={async (photo, timestamp, captureId) => {
             try {
-              await capturePhoto(photo, timestamp);
+              await capturePhoto(photo, timestamp, captureId);
             } catch (e) {
               setCaptureFeedback("Photo not saved. Retry capture.");
               throw e;

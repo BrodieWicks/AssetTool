@@ -1,17 +1,23 @@
 import { inspectionSchema, type Inspection } from "./domain";
 import {
   acknowledgedRecord,
+  completedCaptureManifest,
   failedRecord,
   savedRecord,
   type LocalRecord,
+  type CaptureIntent,
   type LocalStore,
 } from "./storage.types";
 // Browser preview uses IndexedDB; iOS and Android use SQLite through storage.ts.
 export async function openLocalStore(scope: string): Promise<LocalStore> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(`impulse-${scope}`, 1);
-    request.onupgradeneeded = () =>
-      request.result.createObjectStore("records", { keyPath: "id" });
+    const request = indexedDB.open(`impulse-${scope}`, 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("records"))
+        request.result.createObjectStore("records", { keyPath: "id" });
+      if (!request.result.objectStoreNames.contains("capture_intents"))
+        request.result.createObjectStore("capture_intents", { keyPath: "id" });
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -41,7 +47,38 @@ export async function openLocalStore(scope: string): Promise<LocalStore> {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
+  const journal = <T>(
+    mode: IDBTransactionMode,
+    action: (s: IDBObjectStore) => IDBRequest<T>,
+  ) =>
+    new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("capture_intents", mode);
+      const req = action(tx.objectStore("capture_intents"));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   return {
+    stageCapture: async (intent) => {
+      await journal("readwrite", (s) => s.put(intent));
+    },
+    pendingCaptures: async () =>
+      (
+        (await journal("readonly", (s) => s.getAll())) as CaptureIntent[]
+      ).filter((intent) => !intent.completed),
+    completeCapture: async (id) => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("capture_intents", "readwrite");
+        const table = tx.objectStore("capture_intents");
+        const req = table.get(id);
+        req.onsuccess = () => {
+          if (req.result) table.put(completedCaptureManifest(req.result));
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    },
     get,
     list: async () =>
       (await all()).sort((a, b) =>

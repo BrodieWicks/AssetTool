@@ -13,3 +13,4 @@ coverage/
 server-data/
 test-results/
 playwright-report/
+!.env.server.example

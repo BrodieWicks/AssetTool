@@ -1,4 +1,4 @@
-import type { Inspection } from "./domain";
+import type { Inspection, Observation, Evidence } from "./domain";
 export interface LocalRecord {
   document: Inspection;
   remoteRevision: number;
@@ -8,7 +8,19 @@ export interface LocalRecord {
   nextAttemptAt: number;
   error: string | null;
 }
+export interface CaptureIntent {
+  id: string;
+  inspectionId: string;
+  observation: Observation;
+  evidence: Evidence;
+  sourceUri: string;
+  error?: string;
+  completed?: boolean;
+}
 export interface LocalStore {
+  stageCapture(intent: CaptureIntent): Promise<void>;
+  pendingCaptures(): Promise<CaptureIntent[]>;
+  completeCapture(id: string): Promise<void>;
   list(): Promise<LocalRecord[]>;
   get(id: string): Promise<LocalRecord | undefined>;
   save(document: Inspection): Promise<void>;
@@ -60,5 +72,23 @@ export function acknowledgedRecord(
     error: null,
     attempts: 0,
     nextAttemptAt: 0,
+  };
+}
+
+export function completedCaptureManifest(intent: CaptureIntent): CaptureIntent {
+  return {
+    ...intent,
+    completed: true,
+    error: undefined,
+    sourceUri: "",
+    observation: {
+      ...intent.observation,
+      evidence: [],
+      suggestion: null,
+      transcript: "",
+      verifiedText: "",
+      review: "pending",
+      reviewedAt: null,
+    },
   };
 }

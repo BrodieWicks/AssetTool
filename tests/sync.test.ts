@@ -15,8 +15,12 @@ function fixture() {
   ev.synthetic = false;
   ev.originalUri = "file://original";
   ev.aiUri = "file://ai";
+  ev.aiPath = `${i.organisationId}/${i.id}/${ev.id}/ai.jpg`;
   let row: LocalRecord = savedRecord(i);
   const store: LocalStore = {
+    stageCapture: async () => {},
+    pendingCaptures: async () => [],
+    completeCapture: async () => {},
     get: async () => row,
     list: async () => [row],
     save: async (d) => {

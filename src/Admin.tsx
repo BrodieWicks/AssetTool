@@ -70,12 +70,18 @@ export default function Admin({
         <Badge>ADMINISTRATOR</Badge>
       </View>
       <Text style={styles.body}>
-        Organisation lifetime usage in USD. Estimates use the configured price
-        schedule; held reservations remain unavailable until reconciled.
+        Organisation lifetime usage in USD. Token counts are provider-reported;
+        audio duration is measured. Costs are estimates using configured prices,
+        not provider invoices. Estimates use the configured price schedule; held
+        reservations remain unavailable until reconciled.
       </Text>
       <View style={styles.row}>
         {[
           ["Estimated spend", `$${total.toFixed(4)}`],
+          [
+            "Advance upper estimates",
+            `${jobs.reduce((n, j) => n + j.reservedUsd, 0).toFixed(4)}`,
+          ],
           ["Held reservations", `$${held.toFixed(4)}`],
           ["Provider operations", String(jobs.length)],
         ].map(([label, value]) => (
@@ -175,6 +181,9 @@ export default function Admin({
                 audio seconds · $
                 {rows.reduce((n, j) => n + j.usage.estimatedUsd, 0).toFixed(4)}{" "}
                 estimated
+                {rows.some((j) => j.usage.tokenReporting === "unavailable")
+                  ? " · Provider did not report tokens for some audio jobs."
+                  : ""}
               </Text>
               {rows
                 .filter((j) => j.state === "uncertain" || j.state === "running")

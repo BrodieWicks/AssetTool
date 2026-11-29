@@ -9,7 +9,7 @@ import {
   type Usage,
 } from "../src/domain";
 import type { Settings } from "./config";
-import { ProcessingError, type Store } from "./store";
+import { ProcessingError, type Store, type Job } from "./store";
 import {
   ProviderFailure,
   type AIProvider,
@@ -39,12 +39,86 @@ export function budgetUpperBound(
       }),
     ) +
     8192 +
+    48000 +
     photos * 4000;
   return s.provider === "mock"
     ? 0
     : (inputBound * s.inputUsdPerMillion +
         s.maxOutputTokens * s.outputUsdPerMillion) /
         1e6;
+}
+export function processingPlan(
+  i: Inspection,
+  o: Observation,
+  evidence: PreparedEvidence,
+  settings: Settings,
+  history: Job[] = [],
+) {
+  const configKey = {
+    provider: settings.provider,
+    model: settings.model,
+    transcriptionModel: settings.transcriptionModel,
+    input: settings.inputUsdPerMillion,
+    output: settings.outputUsdPerMillion,
+    audio: settings.audioUsdPerMinute,
+    maxOutput: settings.maxOutputTokens,
+    schema: 2,
+    prompt: 2,
+  };
+
+  const audio = evidence.audio.map((a) => {
+    const rootKey = digest({
+      org: i.organisationId,
+      inspection: i.id,
+      type: "transcribe",
+      model: settings.transcriptionModel,
+      provider: settings.provider,
+      sha: createHash("sha256").update(a.bytes).digest("hex"),
+      evidence: a.id,
+    });
+    const base = history.find((j) => j.key === rootKey);
+    const success = history.find(
+      (j) =>
+        j.state === "succeeded" &&
+        (j.key === rootKey ||
+          (j.result &&
+            typeof j.result === "object" &&
+            "cacheRoot" in j.result &&
+            j.result.cacheRoot === rootKey)),
+    );
+    // Success is reusable. Failed audio requires an explicit new generation;
+    // unknown provider outcomes still retain the inspection-wide dispatch block.
+    const key =
+      success?.key ||
+      (base?.state === "failed" && o.generation > 0
+        ? digest({ retryOf: rootKey, generation: o.generation })
+        : rootKey);
+    return {
+      key,
+      rootKey,
+      upper:
+        settings.provider === "mock"
+          ? 0
+          : (Math.ceil(a.seconds + 1) / 60) * settings.audioUsdPerMinute,
+    };
+  });
+  const analysis = {
+    key: digest({
+      org: i.organisationId,
+      inspection: i.id,
+      observation: o.id,
+      generation: o.generation,
+      configKey,
+      text: o.text,
+      labels: [o.area, o.room, o.asset],
+      template: i.template,
+      evidence: o.evidence.map((e) => [e.id, e.sha256]),
+      audio: audio.map((a) => a.key),
+      photos: evidence.photos.map((p) => [p.id, digest(p.dataUrl)]),
+    }),
+    upper: budgetUpperBound(o, evidence.photos.length, settings),
+  };
+  return { audio, analysis };
 }
 export class Processor {
   constructor(
@@ -112,8 +186,14 @@ export class Processor {
       );
     }
   }
-  async observation(i: Inspection, o: Observation, evidence: PreparedEvidence) {
-    const settings = await this.store.settings(i.organisationId);
+  async observation(
+    i: Inspection,
+    o: Observation,
+    evidence: PreparedEvidence,
+    approvedSettings?: Settings,
+  ) {
+    const settings =
+      approvedSettings || (await this.store.settings(i.organisationId));
     if (i.status === "capturing")
       throw new ProcessingError(
         "unfinished",
@@ -135,75 +215,53 @@ export class Processor {
         429,
       );
     const provider = this.providerFor(settings);
-    const configKey = {
-      provider: settings.provider,
-      model: settings.model,
-      transcriptionModel: settings.transcriptionModel,
-      input: settings.inputUsdPerMillion,
-      output: settings.outputUsdPerMillion,
-      audio: settings.audioUsdPerMinute,
-      maxOutput: settings.maxOutputTokens,
-      schema: 1,
-      prompt: 1,
-    };
+    const plan = processingPlan(
+      i,
+      o,
+      evidence,
+      settings,
+      await this.store.usage(i.organisationId),
+    );
     const transcripts: string[] = [];
     const jobs: { usage: Usage; cached: boolean }[] = [];
     for (const audio of evidence.audio) {
       // Audio key excludes generation, so individual finding regeneration never retranscribes unchanged speech.
-      const key = digest({
-        org: i.organisationId,
-        inspection: i.id,
-        type: "transcribe",
-        model: settings.transcriptionModel,
-        provider: settings.provider,
-        sha: createHash("sha256").update(audio.bytes).digest("hex"),
-        evidence: audio.id,
-      });
+      const planned = plan.audio[evidence.audio.indexOf(audio)]!;
       const r = await this.run(
-        key,
+        planned.key,
         i,
-        settings.provider === "mock"
-          ? 0
-          : (Math.ceil(audio.seconds + 1) / 60) * settings.audioUsdPerMinute,
+        planned.upper,
         () => provider.transcribe(audio, settings),
-        (v) =>
-          z
+        (v) => ({
+          ...z
             .object({ text: z.string().max(12000) })
             .strict()
             .parse(v),
+          cacheRoot: planned.rootKey,
+        }),
       );
       transcripts.push(r.value.text);
       jobs.push(r);
     }
-    const key = digest({
-      org: i.organisationId,
-      inspection: i.id,
-      observation: o.id,
-      generation: o.generation,
-      configKey,
-      text: o.text,
-      labels: [o.area, o.room, o.asset],
-      template: i.template,
-      evidence: o.evidence.map((e) => [
-        e.id,
-        e.sha256,
-        e.aiPath,
-        e.originalPath,
-      ]),
-      photos: evidence.photos.map((p) => [p.id, digest(p.dataUrl)]),
-    });
+    const transcript = transcripts.join("\n");
+    if (transcript.length > 12000)
+      throw new ProcessingError(
+        "transcript_limit",
+        "Audio transcript exceeds this observation allowance. Split into observations.",
+        413,
+      );
     const r = await this.run(
-      key,
+      plan.analysis.key,
       i,
-      budgetUpperBound(o, evidence.photos.length, settings),
-      () => provider.analyse(o, evidence.photos, settings),
-      (v) => validateSuggestion(v, o),
+      plan.analysis.upper,
+      () => provider.analyse({ ...o, transcript }, evidence.photos, settings),
+      (v) => validateSuggestion(v, { ...o, transcript }),
     );
     jobs.push(r);
     return {
       observationId: o.id,
       suggestion: r.value,
-      transcript: transcripts.join("\n"),
+      transcript,
       cached: jobs.every((j) => j.cached),
       usage: jobs.reduce(
         (sum, j) => ({

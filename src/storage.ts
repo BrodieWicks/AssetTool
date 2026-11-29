@@ -2,9 +2,11 @@ import { openDatabaseAsync } from "expo-sqlite";
 import { inspectionSchema, type Inspection } from "./domain";
 import {
   acknowledgedRecord,
+  completedCaptureManifest,
   failedRecord,
   savedRecord,
   type LocalRecord,
+  type CaptureIntent,
   type LocalStore,
 } from "./storage.types";
 export async function openLocalStore(scope: string): Promise<LocalStore> {
@@ -12,7 +14,7 @@ export async function openLocalStore(scope: string): Promise<LocalStore> {
     `impulse-${scope.replace(/[^a-zA-Z0-9-]/g, "")}.db`,
   );
   await db.execAsync(
-    "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,value TEXT NOT NULL); PRAGMA user_version=1;",
+    "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS capture_intents(id TEXT PRIMARY KEY,value TEXT NOT NULL); PRAGMA user_version=2;",
   );
   const get = async (id: string) => {
     const r = await db.getFirstAsync<{ value: string }>(
@@ -40,6 +42,35 @@ export async function openLocalStore(scope: string): Promise<LocalStore> {
     });
   };
   return {
+    stageCapture: async (intent) => {
+      await db.runAsync(
+        "INSERT INTO capture_intents VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+        intent.id,
+        JSON.stringify(intent),
+      );
+    },
+    pendingCaptures: async () =>
+      (
+        await db.getAllAsync<{ value: string }>(
+          "SELECT value FROM capture_intents",
+        )
+      )
+        .map((row) => JSON.parse(row.value) as CaptureIntent)
+        .filter((intent) => !intent.completed),
+    completeCapture: async (id) => {
+      const row = await db.getFirstAsync<{ value: string }>(
+        "SELECT value FROM capture_intents WHERE id=?",
+        id,
+      );
+      if (row) {
+        const intent: CaptureIntent = JSON.parse(row.value);
+        await db.runAsync(
+          "UPDATE capture_intents SET value=? WHERE id=?",
+          JSON.stringify(completedCaptureManifest(intent)),
+          id,
+        );
+      }
+    },
     get,
     list: async () =>
       (await db.getAllAsync<{ value: string }>("SELECT value FROM records"))

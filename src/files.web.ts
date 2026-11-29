@@ -38,7 +38,10 @@ async function dataUrl(blob: Blob): Promise<string> {
   });
 }
 export async function retainFile(uri: string, _id: string, _extension: string) {
-  return dataUrl(await (await fetch(uri)).blob());
+  const result = await dataUrl(await (await fetch(uri)).blob());
+  if (!(await readBytes(result)).length) throw new Error("Empty capture file.");
+  if (_extension === "jpg") await validatePhoto(result);
+  return result;
 }
 export async function resizePhoto(
   uri: string,
@@ -62,8 +65,8 @@ export async function exportReport(i: Inspection) {
   const images = Object.fromEntries(
     i.observations
       .flatMap((o) => o.evidence)
-      .filter((e) => e.kind === "photo" && e.aiUri)
-      .map((e) => [e.id, e.aiUri!]),
+      .filter((e) => e.kind === "photo" && (e.aiUri || e.originalUri))
+      .map((e) => [e.id, e.aiUri || e.originalUri]),
   );
   windowRef.document.write(reportHtml(i, images));
   windowRef.document.close();
@@ -75,3 +78,15 @@ export async function exportReport(i: Inspection) {
   windowRef.focus();
   windowRef.print();
 }
+
+export const resolveFileUri = (uri: string) => uri;
+export const retainedUri = (_id: string, _ext: string) => "";
+export async function validatePhoto(uri: string) {
+  const bytes = await readBytes(uri);
+  if (!bytes.length || bytes[0] !== 255 || bytes[1] !== 216)
+    throw new Error("Missing or invalid JPEG.");
+  const im = new Image();
+  im.src = uri;
+  await im.decode();
+}
+export async function removeStagedFile(_uri: string) {}

@@ -41,6 +41,14 @@ const locationSchema = z
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
     accuracy: z.number().nonnegative().nullable(),
+    timestamp: z.iso.datetime().optional(),
+    provenance: z
+      .enum([
+        "recent-device-reading",
+        "device-reading",
+        "legacy-device-reading",
+      ])
+      .optional(),
   })
   .strict();
 export const evidenceSchema = z
@@ -59,6 +67,8 @@ export const evidenceSchema = z
     width: z.number().nonnegative(),
     height: z.number().nonnegative(),
     synthetic: z.boolean(),
+    preparation: z.enum(["pending", "ready", "failed"]).optional(),
+    preparationError: z.string().max(1000).nullable().optional(),
   })
   .strict();
 export const suggestionSchema = z
@@ -80,9 +90,18 @@ export const suggestionSchema = z
           .strict(),
       )
       .max(20),
+    professionalDescription: z.string().max(6000).optional(),
+    likelyAssetType: z.string().max(200).nullable().optional(),
+    executiveSummary: z.string().max(2000).optional(),
+    reportSection: z.string().max(200).optional(),
+    groupLabel: z.string().max(200).optional(),
+    followUpActions: z.array(z.string().max(600)).max(10).optional(),
+    supportingEvidenceIds: z.array(z.uuid()).max(20).optional(),
+    limitations: z.array(z.string().max(500)).max(10).optional(),
     reviewRequired: z.literal(true),
   })
   .strict();
+export const providerSuggestionSchema = suggestionSchema.required();
 export const observationSchema = z
   .object({
     id: z.uuid(),
@@ -133,6 +152,8 @@ export const UsageSchema = z.object({
   outputTokens: z.number().int().nonnegative(),
   audioSeconds: z.number().nonnegative(),
   estimatedUsd: z.number().nonnegative(),
+  tokenReporting: z.enum(["reported", "unavailable"]).optional(),
+  providerResponseId: z.string().nullable().optional(),
 });
 export type Usage = z.infer<typeof UsageSchema>;
 export const emptyUsage = (): Usage => ({
@@ -197,8 +218,7 @@ export function reviewObservation(
     reviewedAt: new Date().toISOString(),
   };
 }
-// Factual findings are verbatim inspector text. AI may categorise or assess image usability,
-// but cannot author defect statements, measurements, condition grades or compliance findings.
+// Preserve the original quote; richer descriptions remain evidence-linked, unverified drafts.
 export function validateSuggestion(
   value: unknown,
   observation: Observation,
@@ -216,12 +236,58 @@ export function validateSuggestion(
     ) !== JSON.stringify(ids)
   )
     throw new Error("Invalid evidence references.");
+  const refs = new Set(observation.evidence.map((e) => e.id));
+  if (suggestion.supportingEvidenceIds?.some((id) => !refs.has(id)))
+    throw new Error("Invalid supporting evidence references.");
+  if (
+    !observation.text.trim() &&
+    !observation.transcript.trim() &&
+    !refs.size &&
+    suggestion.professionalDescription?.trim()
+  )
+    throw new Error("Unsupported finding without evidence.");
+  const generated = [
+    suggestion.professionalDescription,
+    suggestion.executiveSummary,
+    suggestion.likelyAssetType,
+    suggestion.reportSection,
+    suggestion.groupLabel,
+    ...(suggestion.followUpActions || []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const supplied = observation.text + " " + observation.transcript;
+  const measurements =
+    generated.match(
+      /\b\d+(?:\.\d+)?\s*(?:mm|cm|metres?|meters?|m²|m2|kpa|mpa|°c|kg|kn)\b/gi,
+    ) || [];
+  if (
+    measurements.some((m) => !supplied.toLowerCase().includes(m.toLowerCase()))
+  )
+    throw new Error("AI introduced an unsupported measurement.");
+  if (
+    /\b(?:is compliant|is noncompliant|non-compliant|tenant is liable|tenant is responsible|condition rating\s*[:=]?\s*\d|(?:minor|major|severe) defect)\b/i.test(
+      generated,
+    )
+  )
+    throw new Error(
+      "AI introduced a restricted engineering or liability conclusion.",
+    );
   return suggestion;
 }
 export function mockSuggestion(o: Observation): Suggestion {
   return {
     category: "requires-review",
     sourceQuote: o.text,
+    professionalDescription: o.text,
+    likelyAssetType: o.asset || null,
+    executiveSummary:
+      o.text || "No inspector text recorded; review original evidence.",
+    reportSection: "Inspector observations",
+    groupLabel: [o.area, o.room].filter(Boolean).join(" / ") || "Unassigned",
+    followUpActions: ["Review original evidence and verify this draft."],
+    supportingEvidenceIds: o.evidence.map((e) => e.id),
+    limitations: ["Mock mode: photographs and speech have not been analysed."],
     evidenceChecks: o.evidence
       .filter((e) => e.kind === "photo")
       .map((e) => ({ evidenceId: e.id, visibility: "not-assessed" })),

@@ -191,5 +191,7 @@ test("browser camera retains an original and resized copy with reported location
   await expect(
     page.getByRole("img", { name: "Captured inspection evidence" }),
   ).toBeVisible();
-  await expect(page.getByText(/-27.46980, 153.02510 · ±8 m/)).toBeVisible();
+  await expect(
+    page.getByText(/-27.46980, 153.02510 · device accuracy ±8 m/),
+  ).toBeVisible();
 });

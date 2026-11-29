@@ -1,9 +1,10 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { inspectionSchema, type Inspection } from "../src/domain";
 import { settingsSchema } from "./config";
-import { Processor, type PreparedEvidence } from "./processing";
+import { Processor, processingPlan, type PreparedEvidence } from "./processing";
 import { ProcessingError, type Store } from "./store";
 export interface Identity {
   organisationId: string;
@@ -33,19 +34,15 @@ export async function createApp(d: AppDependencies) {
         .status(error.status)
         .send({ error: error.code, message: error.message });
     if (error instanceof z.ZodError)
-      return reply
-        .status(400)
-        .send({
-          error: "invalid_request",
-          message: "Invalid request or inspection data.",
-        });
-    return reply
-      .status(500)
-      .send({
-        error: "internal_error",
-        message:
-          "Request failed. Check backend logs without exposing inspection content.",
+      return reply.status(400).send({
+        error: "invalid_request",
+        message: "Invalid request or inspection data.",
       });
+    return reply.status(500).send({
+      error: "internal_error",
+      message:
+        "Request failed. Check backend logs without exposing inspection content.",
+    });
   });
   const identity = async (
     headers: Record<string, any>,
@@ -72,16 +69,18 @@ export async function createApp(d: AppDependencies) {
     status: "ok",
     service: "impulse-inspect",
   }));
-  app.post("/process", async (request) => {
-    const body = z
-      .object({
-        organisationId: z.uuid(),
-        inspectionId: z.uuid(),
-        observationId: z.uuid().optional(),
-      })
-      .strict()
-      .parse(request.body);
-    const id = await identity(request.headers, body.organisationId);
+  const requestSchema = z
+    .object({
+      organisationId: z.uuid(),
+      inspectionId: z.uuid(),
+      observationId: z.uuid().optional(),
+      quoteFingerprint: z.string().optional(),
+    })
+    .strict();
+  const loadPrepared = async (
+    body: z.infer<typeof requestSchema>,
+    id: Identity,
+  ) => {
     const inspection = inspectionSchema.parse(
       await d.loadInspection(body.inspectionId, id),
     );
@@ -134,11 +133,109 @@ export async function createApp(d: AppDependencies) {
           !body.observationId || o.id === body.observationId,
         ),
       );
+
+    const audioSeconds = inspection.observations
+      .flatMap((o) => o.evidence)
+      .filter((e) => e.kind === "audio")
+      .reduce((n, e) => n + e.durationSeconds, 0);
+    if (audioSeconds > settings.maxAudioSecondsPerInspection)
+      throw new ProcessingError(
+        "media_limit",
+        "Inspection audio duration allowance exceeded.",
+        429,
+      );
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          inspection,
+          settings,
+          target: body.observationId || null,
+        }),
+      )
+      .digest("hex");
+    return { inspection, settings, observations, prepared, fingerprint };
+  };
+  app.post("/estimate", async (request) => {
+    const body = requestSchema.parse(request.body);
+    const id = await identity(request.headers, body.organisationId);
+    const { inspection, settings, observations, prepared, fingerprint } =
+      await loadPrepared(body, id);
+    const jobs = await d.store.usage(id.organisationId);
+    const existing = new Map(jobs.map((j) => [j.key, j]));
+    const plans = observations.flatMap((o) => {
+      const plan = processingPlan(
+        inspection,
+        o,
+        prepared.get(o.id)!,
+        settings,
+        jobs,
+      );
+      return [...plan.audio, plan.analysis];
+    });
+    const fresh = plans.filter((p) => !existing.has(p.key));
+    const estimatedUsd = fresh.reduce((n, p) => n + p.upper, 0);
+    const liability = (j: (typeof jobs)[number]) =>
+      ["running", "uncertain"].includes(j.state)
+        ? Math.max(j.reservedUsd, j.usage.estimatedUsd)
+        : j.usage.estimatedUsd;
+    const inspectionJobs = jobs.filter((j) => j.inspectionId === inspection.id);
+    const blocked =
+      inspectionJobs.some((j) => ["running", "uncertain"].includes(j.state)) ||
+      plans.some((p) => {
+        const j = existing.get(p.key);
+        return j && j.state !== "succeeded";
+      });
+    return {
+      fingerprint,
+      provider: settings.provider,
+      model: settings.model,
+      transcriptionModel: settings.transcriptionModel,
+      currency: "USD",
+      estimatedUsd,
+      newOperations: fresh.length,
+      cachedOperations: plans.length - fresh.length,
+      blocked,
+      limits: settings,
+      organisationRemainingUsd: Math.max(
+        0,
+        settings.organisationBudgetUsd -
+          jobs.reduce((n, j) => n + liability(j), 0),
+      ),
+      inspectionRemainingUsd: Math.max(
+        0,
+        settings.inspectionBudgetUsd -
+          inspectionJobs.reduce((n, j) => n + liability(j), 0),
+      ),
+      allowanceExceeded:
+        estimatedUsd + inspectionJobs.reduce((n, j) => n + liability(j), 0) >
+          settings.inspectionBudgetUsd ||
+        estimatedUsd + jobs.reduce((n, j) => n + liability(j), 0) >
+          settings.organisationBudgetUsd ||
+        inspectionJobs.length + fresh.length >
+          settings.maxOperationsPerInspection,
+    };
+  });
+  app.post("/process", async (request) => {
+    const body = requestSchema.parse(request.body);
+    const id = await identity(request.headers, body.organisationId);
+    const { inspection, settings, observations, prepared, fingerprint } =
+      await loadPrepared(body, id);
+    if (settings.provider !== "mock" && body.quoteFingerprint !== fingerprint)
+      throw new ProcessingError(
+        "estimate_required",
+        "Review a current cost estimate and explicitly confirm processing.",
+        409,
+      );
     const results = [];
     for (const o of observations) {
       try {
         results.push(
-          await d.processor.observation(inspection, o, prepared.get(o.id)!),
+          await d.processor.observation(
+            inspection,
+            o,
+            prepared.get(o.id)!,
+            settings,
+          ),
         );
       } catch (error) {
         // Preserve successful cached work if a later observation fails.

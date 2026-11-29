@@ -55,13 +55,15 @@ Tests use synthetic data, fake providers, real SQLite, and embedded PostgreSQL t
 - [Setup and operations](docs/SETUP.md)
 - [Verification and untested functionality](docs/VERIFICATION.md)
 
-## Evidence and AI boundaries
+## Evidence, preparation and AI boundaries
 
-All processing is requested explicitly. Finishing, saving, synchronising, editing and exporting do not make AI calls. Audio is transcribed only during requested processing. Regenerating one observation keeps unchanged audio cached and leaves other observation results alone.
+Capture persists verified original JPEG files and a durable evidence record first, without waiting for GPS, compression, transcription or AI. A capture journal recovers interrupted attachments; native file operations are awaited and checksummed. Stable evidence URIs survive changes to the iOS sandbox path. Derivatives are generated only during explicit preparation/processing and can be retried without new evidence records. PDF export can use the original while derivatives are pending.
 
-The initial AI contract intentionally limits generation: AI can suggest a category and assess photograph usability, but factual finding text must exactly match the inspector's original text. Free-form AI defect descriptions, engineering measurements, condition ratings and compliance decisions are excluded. Summaries use a deterministic report scaffold. Audio transcripts are labelled unverified and need manual inspector review. Inspectors can author, edit, approve or reject findings independently of AI.
+AI may rewrite notes, describe directly visible conditions, suggest likely asset types/categories, group observations and draft report sections, summaries and follow-ups. Original notes and evidence references remain separate. Every AI description remains an unverified draft until the inspector explicitly reviews and approves an editable finding. Measurements and restricted engineering/liability conclusions are guarded; schema/prompt validation cannot establish visual truth, so human verification remains necessary.
 
-Templates include general, industrial asset, residential property and construction defect inspections. Organisation administrators can configure organisation-specific templates in `inspection_templates`; report brand/title are snapshotted into each inspection and can be edited without AI. Custom report layout engines are a future extension.
+Paid processing requires an authenticated estimate plus a separate confirmation for the quoted inspection/settings version. Existing reservations, lifetime/per-inspection budgets, media/output allowances, persisted cache and uncertain-job reconciliation remain in force. Saving, recovery, preparation, synchronisation and export never automatically call a paid provider.
+
+See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md) and [capture reliability details](docs/CAPTURE_RELIABILITY.md).
 
 ## Continuous mobile capture
 

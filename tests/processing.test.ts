@@ -195,6 +195,33 @@ describe("explicit, idempotent processing and usage", () => {
     expect(f.spy).toHaveBeenCalledTimes(3);
   });
 });
+it("requires an explicit generation to retry failed audio, then reuses the successful retry", async () => {
+  const f = fixture();
+  const audio = {
+    id: randomUUID(),
+    bytes: new Uint8Array([4, 5]),
+    mimeType: "audio/mp4",
+    seconds: 4,
+  };
+  const transcribe = vi.spyOn(f.mock, "transcribe");
+  transcribe.mockRejectedValueOnce(
+    new ProviderFailure("invalid transcription", emptyUsage(), false),
+  );
+  await expect(
+    f.processor.observation(f.i, f.o, { photos: [], audio: [audio] }),
+  ).rejects.toThrow("Processing failed");
+  await expect(
+    f.processor.observation(f.i, f.o, { photos: [], audio: [audio] }),
+  ).rejects.toThrow("no automatic retry");
+  expect(transcribe).toHaveBeenCalledTimes(1);
+  f.o.generation++;
+  await f.processor.observation(f.i, f.o, { photos: [], audio: [audio] });
+  expect(transcribe).toHaveBeenCalledTimes(2);
+  f.o.generation++;
+  await f.processor.observation(f.i, f.o, { photos: [], audio: [audio] });
+  expect(transcribe).toHaveBeenCalledTimes(2);
+});
+
 describe("OpenAI adapter contract without network expenditure", () => {
   const settings = {
     ...defaultSettings,
@@ -299,16 +326,14 @@ describe("OpenAI adapter contract without network expenditure", () => {
     ).rejects.toMatchObject({ uncertain: true });
   });
   it("records audio seconds and sends transcription only when requested", async () => {
-    const request = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            text: "Synthetic speech",
-            usage: { input_tokens: 12, output_tokens: 4 },
-          }),
-        ),
-      );
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          text: "Synthetic speech",
+          usage: { input_tokens: 12, output_tokens: 4 },
+        }),
+      ),
+    );
     const result = await new OpenAIProvider("test", request).transcribe(
       {
         id: randomUUID(),

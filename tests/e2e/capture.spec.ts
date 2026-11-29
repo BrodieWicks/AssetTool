@@ -190,3 +190,70 @@ test("voice recording shows elapsed state, blocks navigation, attaches multiple 
     "1 observations",
   );
 });
+
+test("capture persists originals offline with pending preparation across restart, then prepares explicitly without AI", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["camera", "geolocation"]);
+  await context.setGeolocation({ latitude: -27, longitude: 153, accuracy: 20 });
+  await begin(page);
+  const paid: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/process") || r.url().includes("api.openai.com"))
+      paid.push(r.url());
+  });
+  await context.setOffline(true);
+  await page
+    .getByRole("button", { name: "◎ Take photograph", exact: true })
+    .click();
+  const allow = page.getByRole("button", { name: "Allow camera", exact: true });
+  if (await allow.isVisible()) await allow.click();
+  await page.waitForFunction(() => {
+    const v = document.querySelector("video");
+    return v && v.readyState >= 2;
+  });
+  await page
+    .getByRole("button", { name: "Take photograph", exact: true })
+    .click();
+  await expect(
+    page.getByText("Photo attached · 1 in this session", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close camera", exact: true }).click();
+  await expect(page.getByTestId("capture-dock")).toContainText(
+    "preparation pending",
+  );
+  await page
+    .getByRole("button", { name: "Save & Return", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Finish inspection", exact: true })
+    .click();
+  await context.setOffline(false);
+  await page.reload();
+  await page.getByRole("button", { name: "Open Untitled inspection" }).click();
+  await page
+    .getByRole("button", { name: "01 · Observation", exact: true })
+    .click();
+  await expect(page.getByText(/Preparation: pending/)).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "Captured inspection evidence" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Save & Return", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Prepare images / retry", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Image preparation complete. No transcription or AI was requested.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "01 · Observation", exact: true })
+    .click();
+  await expect(page.getByText(/Preparation: ready/)).toBeVisible();
+  expect(paid).toEqual([]);
+});
