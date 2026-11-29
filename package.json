@@ -16,6 +16,7 @@
     "test:server-build": "tsc -p tsconfig.server.json && node scripts/verify-server-build.mjs",
     "export:web": "expo export --platform web",
     "test:e2e": "playwright test",
+    "test:auth": "playwright test -c playwright.auth.config.ts",
     "server:configured": "tsx --env-file=.env.server server/index.ts",
     "provision:org": "tsx --env-file=.env.server scripts/provision-org.ts",
     "verify:cloud": "tsx --env-file=.env.server scripts/verify-cloud.ts"

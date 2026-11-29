@@ -53,7 +53,8 @@ import {
   retainedUri,
   validatePhoto,
 } from "./src/files";
-import { apiRequest, liveMode, supabase } from "./src/supabase";
+import { apiRequest, liveMode, supabase, recoveryIntent } from "./src/supabase";
+import PasswordRecovery from "./src/PasswordRecovery";
 import { supabaseTransport, syncInspection } from "./src/sync";
 import CaptureCamera from "./src/CaptureCamera";
 import { draftGroups } from "./src/report";
@@ -971,7 +972,7 @@ function Workspace() {
     setBusy(true);
     try {
       const { error } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim(),
         password,
       });
       if (error) throw error;
@@ -1019,6 +1020,35 @@ function Workspace() {
             onPress={() => void signIn()}
             disabled={busy}
           />
+          {Platform.OS === "web" && (
+            <Button
+              title="Forgot password?"
+              secondary
+              disabled={busy}
+              onPress={() => {
+                if (!email.trim()) {
+                  setMessage("Enter your email address first.");
+                  return;
+                }
+                setBusy(true);
+                void supabase!.auth
+                  .resetPasswordForEmail(email.trim(), {
+                    redirectTo: window.location.origin + "/",
+                  })
+                  .then(({ error }) =>
+                    setMessage(
+                      error
+                        ? "Recovery email could not be sent. Wait a moment and try again."
+                        : "If this account exists, a recovery email has been sent. Open the newest link once on this PC while the app is running.",
+                    ),
+                  )
+                  .catch(() =>
+                    setMessage("Connection failed. Please try again."),
+                  )
+                  .finally(() => setBusy(false));
+              }}
+            />
+          )}
           <Text accessibilityRole="alert" style={styles.body}>
             {message}
           </Text>
@@ -2053,9 +2083,14 @@ function Workspace() {
   );
 }
 export default function App() {
+  const [recovering, setRecovering] = useState(liveMode && recoveryIntent);
   return (
     <SafeAreaProvider>
-      <Workspace />
+      {recovering ? (
+        <PasswordRecovery onDone={() => setRecovering(false)} />
+      ) : (
+        <Workspace />
+      )}
     </SafeAreaProvider>
   );
 }

@@ -4,6 +4,20 @@ import { Platform } from "react-native";
 import { randomUUID } from "expo-crypto";
 import { secureSessionStorage } from "./secureSessionStorage";
 export const liveMode = process.env.EXPO_PUBLIC_MODE === "supabase";
+// Capture intent before the SDK consumes and removes the URL fragment. Never
+// retain, log or persist recovery tokens outside the memory-only Auth client.
+export const { recoveryIntent, recoveryLinkError } = (() => {
+  const fragment =
+    Platform.OS === "web" && typeof window !== "undefined"
+      ? new URLSearchParams(window.location.hash.slice(1))
+      : null;
+  return {
+    recoveryIntent:
+      !!fragment &&
+      (fragment.get("type") === "recovery" || fragment.has("error")),
+    recoveryLinkError: !!fragment?.has("error"),
+  };
+})();
 const secureStorage = secureSessionStorage(
   {
     getItem: (key: string) => SecureStore.getItemAsync(key),
@@ -22,7 +36,7 @@ export const supabase = liveMode
         auth: {
           storage: Platform.OS === "web" ? undefined : secureStorage,
           persistSession: Platform.OS !== "web",
-          detectSessionInUrl: false,
+          detectSessionInUrl: Platform.OS === "web" && recoveryIntent,
           autoRefreshToken: true,
         },
       },

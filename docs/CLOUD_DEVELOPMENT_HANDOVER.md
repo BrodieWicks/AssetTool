@@ -23,6 +23,8 @@ The owner's first Auth user is confirmed and assigned administrator membership i
 
 Open the [local app](http://localhost:8082) and sign in privately with the email/password just created in Supabase Authentication. Do not use the Supabase dashboard login unless it happens to be the same credentials. Do not put the password in chat.
 
+Password recovery is now available through **Forgot password?** on the web sign-in screen. The incorrect Supabase default redirect (`localhost:3000`) was corrected to `http://localhost:8082`, with an exact callback allow-list entry. Follow [password recovery](PASSWORD_RECOVERY.md) on this PC using a fresh email; do not open localhost recovery links on the iPhone. The Expo frontend is local, while Vercel hosts only the API. A compiled-bundle/public-key/Auth-endpoint check confirmed the frontend targets this development Supabase project.
+
 Administrator membership is already assigned. Do not run organisation provisioning again or create a duplicate organisation. After sign-in, verify private evidence, sync, explicit mock processing and manual report export. No OpenAI key is needed for those checks.
 
 ## Database configuration

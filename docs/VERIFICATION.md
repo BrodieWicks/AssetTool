@@ -38,6 +38,8 @@ Run `npm run check` and `npm run test:e2e` for authoritative current results. Th
 
 ## Untested external functionality
 
+The web password-recovery revision adds six isolated desktop/mobile tests through `npm run test:auth`, covering valid/rejected/expired recovery sessions, confirmation mismatch, password-only updates, fragment cleanup, memory-only sessions and explicit recovery-email redirects. The served live frontend was checked for the correct development project URL and public key; its Auth endpoint returns 200. Supabase Site URL and exact callback now use localhost:8082. Actual password entry and fresh password sign-in remain owner actions; see [password recovery](PASSWORD_RECOVERY.md).
+
 - Actual Android/iOS installation/build, camera, microphone, device SQLite, OS secure token persistence, permission denial and app lifecycle interruptions on physical hardware. Mobile browser emulation is not a native device test.
 - Real Supabase sign-in/session expiry, JWT-backed RLS/storage integration, resumable networking against hosted storage and large historical sync. Hosted migrations, grants, RLS flags, private bucket configuration, development organisation/settings and confirmed Auth user/admin membership were verified. Transactional database role/claim tests passed; authenticated app flows remain pending.
 - Actual OpenAI vision, transcription, model capability compatibility, billed token quantities, provider data retention and invoice-level accuracy. Adapter requests are tested with fake HTTP responses. Models/prices require explicit operator configuration and a capped live validation run.
