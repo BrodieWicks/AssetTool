@@ -51,6 +51,9 @@ export async function createConfiguredApp() {
     store,
     processor,
     policy: environmentPolicy(),
+    // Presence only: never return, hash, log, or validate the credential through
+    // a provider request during deployment readiness checks.
+    openAIKeyConfigured: () => !local && !!process.env.OPENAI_API_KEY?.trim(),
     readiness: async () => {
       if (!supabase) {
         await store.usage(DEMO_ORG);

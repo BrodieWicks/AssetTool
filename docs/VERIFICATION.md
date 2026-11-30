@@ -12,6 +12,8 @@ Hosted PostgreSQL checks also passed using transaction-local role/claim simulati
 
 ## Verified
 
+The [live AI configuration revision](LIVE_AI_READINESS.md) passes **67 automated tests and 24 browser tests**, including secret-presence-only readiness, no provider calls during readiness/estimates and first-paid-test rejection before any accounting reservation. Hosted budget overrun checks pass with all temporary changes rolled back. Real OpenAI API key validity and model responses remain untested because the owner has not approved the first paid inspection test.
+
 The [device synchronisation/import revision](DEVICE_SYNC.md) passes **65 automated tests, 16 capture/report browser tests and eight authenticated-flow browser tests**, plus TypeScript, emitted server checks and web export. Two browser contexts exercise explicit import, photo/audio transfer and edits in both directions using intercepted synthetic Auth/Storage/database services. Original mock records remain unchanged and repeated imports are skipped. Native read-only diagnostics and exact-origin CORS are tested. Desktop sign-in, hosted synthetic upload and authenticated backend administration pass; physical iPhone/hosted media round trips remain pending.
 
 | Boundary                        | Evidence                                                                                                                                                                                                              |

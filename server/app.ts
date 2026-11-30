@@ -13,6 +13,7 @@ import { ProcessingError, type Store } from "./store.js";
 import {
   developmentPolicy,
   enforcePolicy,
+  requireFirstPaidTestApproval,
   requestDeadline,
   type ProcessingPolicy,
 } from "./policy.js";
@@ -26,6 +27,7 @@ export interface AppDependencies {
   processor: Processor;
   policy?: ProcessingPolicy;
   readiness?: () => Promise<void>;
+  openAIKeyConfigured?: () => boolean;
   authenticate: (token: string, org: string) => Promise<Identity>;
   loadInspection: (id: string, identity: Identity) => Promise<Inspection>;
   prepare: (
@@ -90,7 +92,16 @@ export async function createApp(d: AppDependencies) {
     try {
       if (!d.readiness) throw new Error("Readiness is not configured.");
       await d.readiness();
-      return { status: "ready", service: "impulse-inspect" };
+      return {
+        status: "ready",
+        service: "impulse-inspect",
+        ai: {
+          openAIKeyConfigured: d.openAIKeyConfigured?.() === true,
+          liveProcessingEnabled: policy.paidProcessingEnabled,
+          firstPaidTestApproved: policy.firstPaidTestApproved,
+          limits: policy.ceilings,
+        },
+      };
     } catch {
       return reply.status(503).send({
         error: "backend_unavailable",
@@ -236,6 +247,7 @@ export async function createApp(d: AppDependencies) {
       fingerprint,
       provider: settings.provider,
       paidProcessingEnabled: policy.paidProcessingEnabled,
+      firstPaidTestApproved: policy.firstPaidTestApproved,
       model: settings.model,
       transcriptionModel: settings.transcriptionModel,
       currency: "USD",
@@ -270,6 +282,7 @@ export async function createApp(d: AppDependencies) {
     const { inspection, settings, observations, prepared, fingerprint } =
       await loadPrepared(body, id, checkDeadline);
     enforcePolicy(settings, policy, true);
+    requireFirstPaidTestApproval(settings, policy);
     if (settings.provider !== "mock" && body.quoteFingerprint !== fingerprint)
       throw new ProcessingError(
         "estimate_required",

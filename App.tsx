@@ -2193,10 +2193,19 @@ function Workspace() {
                   requires attention.
                 </Text>
               )}
+              {costReview.quote.firstPaidTestApproved === false && (
+                <Text style={styles.body}>
+                  Live AI is configured. The first paid inspection test is
+                  awaiting explicit owner approval.
+                </Text>
+              )}
               <Button
                 title="Confirm paid processing"
                 disabled={
-                  costReview.quote.blocked || costReview.quote.allowanceExceeded
+                  costReview.quote.blocked ||
+                  costReview.quote.allowanceExceeded ||
+                  costReview.quote.paidProcessingEnabled === false ||
+                  costReview.quote.firstPaidTestApproved === false
                 }
                 onPress={() => {
                   const c = costReview;

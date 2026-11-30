@@ -11,6 +11,7 @@ const ceilingKeys = [
 ] as const;
 export interface ProcessingPolicy {
   paidProcessingEnabled: boolean;
+  firstPaidTestApproved: boolean;
   ceilings: Pick<Settings, (typeof ceilingKeys)[number]>;
 }
 // Deployment-level ceilings cannot be raised from the mobile administrator UI.
@@ -22,6 +23,10 @@ export function environmentPolicy(): ProcessingPolicy {
       z
         .enum(["true", "false"])
         .parse(process.env.AI_ALLOW_PAID_PROCESSING || "false") === "true",
+    firstPaidTestApproved:
+      z
+        .enum(["true", "false"])
+        .parse(process.env.AI_FIRST_PAID_TEST_APPROVED || "false") === "true",
     ceilings: {
       organisationBudgetUsd: nonnegative.parse(
         process.env.AI_MAX_ORGANISATION_USD ?? 2,
@@ -43,6 +48,7 @@ export function environmentPolicy(): ProcessingPolicy {
 }
 export const developmentPolicy: ProcessingPolicy = {
   paidProcessingEnabled: false,
+  firstPaidTestApproved: false,
   ceilings: defaultSettings,
 };
 export function enforcePolicy(
@@ -60,6 +66,18 @@ export function enforcePolicy(
     throw new ProcessingError(
       "paid_processing_disabled",
       "Paid processing is disabled on this backend. Infrastructure verification and owner approval are required before enabling it.",
+      403,
+    );
+}
+
+export function requireFirstPaidTestApproval(
+  settings: Settings,
+  policy: ProcessingPolicy,
+) {
+  if (settings.provider !== "mock" && !policy.firstPaidTestApproved)
+    throw new ProcessingError(
+      "first_paid_test_not_approved",
+      "Live AI is configured. The owner must explicitly approve the first paid inspection test before dispatch is unlocked.",
       403,
     );
 }

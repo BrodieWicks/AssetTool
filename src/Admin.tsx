@@ -20,6 +20,7 @@ export default function Admin({
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [paidEnabled, setPaidEnabled] = useState(false);
+  const [firstTestApproved, setFirstTestApproved] = useState(false);
   async function refresh() {
     setBusy(true);
     try {
@@ -30,6 +31,7 @@ export default function Admin({
       setJobs(data.jobs);
       setSettings(data.settings);
       setPaidEnabled(data.policy?.paidProcessingEnabled === true);
+      setFirstTestApproved(data.policy?.firstPaidTestApproved === true);
       setLoaded(true);
     } catch (error) {
       onError(
@@ -102,11 +104,19 @@ export default function Admin({
       {loaded && (
         <View style={styles.card}>
           <Text style={styles.h2}>Models & allowances</Text>
-          <Badge amber={!paidEnabled}>
+          <Badge amber={!paidEnabled || !firstTestApproved}>
             {paidEnabled
-              ? "PAID PROCESSING ENABLED · CONFIRM EACH REQUEST"
+              ? firstTestApproved
+                ? "PAID PROCESSING ENABLED · CONFIRM EACH REQUEST"
+                : "LIVE CONFIGURED · FIRST TEST AWAITING APPROVAL"
               : "PAID PROCESSING LOCKED OFF ON BACKEND"}
           </Badge>
+          {paidEnabled && !firstTestApproved && (
+            <Text style={styles.body}>
+              Live AI is configured. Paid dispatch is locked until the owner
+              explicitly approves the first inspection test.
+            </Text>
+          )}
           <Text style={styles.body}>
             Changes apply to future requests. A new model creates a new cache
             entry. Set current prices before enabling OpenAI.

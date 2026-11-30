@@ -75,6 +75,7 @@ it("keeps the configured development budget and requires a deployment opt-in for
   vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "false");
   const policy = environmentPolicy();
   expect(policy.paidProcessingEnabled).toBe(false);
+  expect(policy.firstPaidTestApproved).toBe(false);
   expect(defaultSettings).toMatchObject({
     organisationBudgetUsd: 2,
     inspectionBudgetUsd: 0.25,
@@ -94,6 +95,128 @@ it("keeps the configured development budget and requires a deployment opt-in for
   ).toThrow("backend testing limits");
   vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "yes");
   expect(environmentPolicy).toThrow();
+});
+
+it("reports only runtime key presence without contacting OpenAI or exposing a credential", async () => {
+  vi.stubEnv("SERVER_MODE", "supabase");
+  vi.stubEnv("SUPABASE_URL", "https://synthetic-test.supabase.co");
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "synthetic-service-test-key");
+  vi.stubEnv("OPENAI_API_KEY", "synthetic-private-openai-test-key");
+  vi.stubEnv("AI_ALLOW_PAID_PROCESSING", "true");
+  vi.stubEnv("AI_FIRST_PAID_TEST_APPROVED", "false");
+  const network = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      expect(String(input)).toMatch(
+        /^https:\/\/synthetic-test\.supabase\.co\/rest\/v1\/ai_settings/,
+      );
+      return new Response("[]", {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+  const app = await createConfiguredApp();
+  try {
+    const ready = await app.inject({ url: "/ready" });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json().ai).toMatchObject({
+      openAIKeyConfigured: true,
+      liveProcessingEnabled: true,
+      firstPaidTestApproved: false,
+      limits: {
+        organisationBudgetUsd: 2,
+        inspectionBudgetUsd: 0.25,
+        maxPhotosPerInspection: 3,
+        maxAudioSecondsPerInspection: 60,
+      },
+    });
+    expect(ready.body).not.toContain("synthetic-private");
+    expect(network).toHaveBeenCalledTimes(1);
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect(
+      (await app.inject({ url: "/ready" })).json().ai.openAIKeyConfigured,
+    ).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
+it("configures live settings and free estimates while blocking the first paid test before reservations or provider calls", async () => {
+  const inspection = newInspection(randomUUID());
+  inspection.status = "finished";
+  inspection.observations = [newObservation(randomUUID())];
+  const settings = {
+    ...defaultSettings,
+    provider: "openai" as const,
+    model: "gpt-6-luna",
+    transcriptionModel: "gpt-transcribe",
+    reasoningEffort: "none" as const,
+    inputUsdPerMillion: 0.125,
+    outputUsdPerMillion: 0.5,
+    audioUsdPerMinute: 0.0045,
+  };
+  const store = new SqliteStore(":memory:", settings);
+  const provider = new MockProvider();
+  const analyse = vi.spyOn(provider, "analyse"),
+    transcribe = vi.spyOn(provider, "transcribe");
+  const policy = {
+    ...developmentPolicy,
+    paidProcessingEnabled: true,
+    firstPaidTestApproved: false,
+  };
+  const app = await createApp({
+    store,
+    processor: new Processor(store, () => provider),
+    policy,
+    authenticate: async () => ({
+      organisationId: inspection.organisationId,
+      userId: randomUUID(),
+      role: "admin",
+    }),
+    loadInspection: async () => inspection,
+    prepare: async () => ({ photos: [], audio: [] }),
+  });
+  const payload = {
+      organisationId: inspection.organisationId,
+      inspectionId: inspection.id,
+    },
+    headers = { authorization: "Bearer synthetic-session" };
+  try {
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/admin/${inspection.organisationId}/settings`,
+          payload: settings,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const estimate = await app.inject({
+      method: "POST",
+      url: "/estimate",
+      headers,
+      payload,
+    });
+    expect(estimate.statusCode).toBe(200);
+    expect(estimate.json()).toMatchObject({
+      paidProcessingEnabled: true,
+      firstPaidTestApproved: false,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/process",
+      headers,
+      payload: { ...payload, quoteFingerprint: estimate.json().fingerprint },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toBe("first_paid_test_not_approved");
+    expect(await store.usage(inspection.organisationId)).toHaveLength(0);
+    expect(analyse).not.toHaveBeenCalled();
+    expect(transcribe).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+    store.db.close();
+  }
 });
 
 it("blocks paid dispatch and administration that raises deployment ceilings", async () => {

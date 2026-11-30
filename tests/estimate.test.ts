@@ -33,7 +33,11 @@ it("estimates without dispatch, requires current paid confirmation, caches resul
   const app = await createApp({
     store,
     processor: new Processor(store, () => provider),
-    policy: { ...developmentPolicy, paidProcessingEnabled: true },
+    policy: {
+      ...developmentPolicy,
+      paidProcessingEnabled: true,
+      firstPaidTestApproved: true,
+    },
     authenticate: async () => ({
       organisationId: i.organisationId,
       userId: randomUUID(),
