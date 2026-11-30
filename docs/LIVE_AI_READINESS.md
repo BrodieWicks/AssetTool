@@ -49,6 +49,14 @@ can be changed by the mobile administration settings API.
 
 ## Verify without revealing or using the key
 
+Verified on the stable development URL after deployment
+`dpl_DqScfu5CPhibY1K5eDy11orz6cSW` reached READY, explicit staging target,
+Sydney, executable commit `ba97fb7`. An ordinary HTTPS request to
+[`/ready`](https://impulse-inspect-dev-brodies-projects-42b5a416.vercel.app/ready)
+returned HTTP 200, `Cache-Control: no-store`, and exactly the configured values
+below. Vercel metadata confirms the key is Secret/Preview only. The final hosted
+ledger check retains zero jobs, zero held reservations and USD 0 usage.
+
 `GET /ready` performs the bounded Supabase database check, then reports only:
 
 ```json
