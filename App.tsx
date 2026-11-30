@@ -58,6 +58,10 @@ import PasswordRecovery from "./src/PasswordRecovery";
 import { supabaseTransport, syncInspection } from "./src/sync";
 import { pullInspections } from "./src/pullInspections";
 import { importLocalInspection, mockWorkspaceScope } from "./src/localImport";
+import {
+  inspectLocalHistory,
+  type LocalDiagnostics,
+} from "./src/localDiagnostics";
 import CaptureCamera from "./src/CaptureCamera";
 import { draftGroups } from "./src/report";
 import { persistPhoto, recoverPhotos } from "./src/photoCapture";
@@ -162,6 +166,9 @@ function Workspace() {
   >(null);
   const [importSelection, setImportSelection] = useState<string[]>([]);
   const importLock = useRef(false);
+  const [importScope, setImportScope] = useState(mockWorkspaceScope);
+  const [localDiagnostics, setLocalDiagnostics] =
+    useState<LocalDiagnostics | null>(null);
   const storeRef = useRef<LocalStore | null>(null);
   const saveFailure = useRef<unknown>(null);
   const writes = useRef(Promise.resolve());
@@ -255,6 +262,8 @@ function Workspace() {
     setRecords([]);
     setImportCandidates(null);
     setImportSelection([]);
+    setImportScope(mockWorkspaceScope);
+    setLocalDiagnostics(null);
     void openLocalStore(`${userId}-${org}`)
       .then(async (local) => {
         if (!active) return;
@@ -753,10 +762,10 @@ function Workspace() {
       setBusy(false);
     }
   }
-  async function reviewLocalImports(recover = false) {
+  async function reviewLocalImports(recover = false, scope = importScope) {
     setBusy(true);
     try {
-      const source = await openLocalStore(mockWorkspaceScope);
+      const source = await openLocalStore(scope);
       if (recover) {
         const failures = await recoverPhotos(source, photoIO);
         if (failures.length)
@@ -788,7 +797,7 @@ function Workspace() {
         throw new Error(
           "Current organisation permission could not be verified. Originals remain on this device.",
         );
-      const source = await openLocalStore(mockWorkspaceScope);
+      const source = await openLocalStore(importScope);
       let copied = 0,
         skipped = 0;
       for (const id of importSelection) {
@@ -1265,6 +1274,61 @@ function Workspace() {
                     voice notes and local records stay on this device. Copies
                     upload only when you select Synchronise queue.
                   </Text>
+                  <Button
+                    title="Inspect local history on this device"
+                    secondary
+                    disabled={busy}
+                    onPress={() => {
+                      setBusy(true);
+                      void inspectLocalHistory()
+                        .then(setLocalDiagnostics)
+                        .catch(errorMessage)
+                        .finally(() => setBusy(false));
+                    }}
+                  />
+                  {localDiagnostics && (
+                    <View style={{ gap: 10 }}>
+                      <Text style={styles.body}>{localDiagnostics.note}</Text>
+                      <Text style={styles.body}>
+                        {localDiagnostics.evidenceFiles} original/derived
+                        evidence file(s) in this sandbox;{" "}
+                        {localDiagnostics.otherDatabaseCount} other scoped
+                        database(s), whose contents were not opened.
+                      </Text>
+                      {localDiagnostics.mockDatabases.map((db) => (
+                        <View key={db.name} style={{ gap: 8 }}>
+                          <Text style={styles.body}>
+                            {db.name}:{" "}
+                            {db.records === null
+                              ? "unreadable record count"
+                              : `${db.records} local record(s)`}
+                          </Text>
+                          {!!db.records && (
+                            <Button
+                              secondary
+                              disabled={busy}
+                              title={`Review existing workspace · ${db.records} records`}
+                              onPress={() => {
+                                setImportScope(db.scope);
+                                void reviewLocalImports(false, db.scope);
+                              }}
+                            />
+                          )}
+                        </View>
+                      ))}
+                      {!localDiagnostics.mockDatabases.some(
+                        (db) => !!db.records,
+                      ) && (
+                        <Text style={styles.body}>
+                          No populated mock database was found in this Expo
+                          experience. Keep Expo Go installed and check the
+                          previous entry under recent projects. Opening a
+                          different Expo URL can use a different sandbox. Do not
+                          reset storage or create replacement inspections.
+                        </Text>
+                      )}
+                    </View>
+                  )}
                   {importCandidates === null ? (
                     <Button
                       title="Review local mock inspections"

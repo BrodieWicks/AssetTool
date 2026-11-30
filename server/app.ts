@@ -38,7 +38,10 @@ export async function createApp(d: AppDependencies) {
   const policy = d.policy || developmentPolicy;
   const app = Fastify({ bodyLimit: 1024 * 1024, logger: false });
   await app.register(cors, {
-    origin: process.env.ALLOWED_ORIGIN || "http://localhost:8081",
+    origin: (process.env.ALLOWED_ORIGIN || "http://localhost:8081")
+      .split(",")
+      .map((origin: string) => origin.trim())
+      .filter(Boolean),
     methods: ["GET", "POST", "PUT"],
   });
   app.setErrorHandler((error: Error, _request, reply) => {

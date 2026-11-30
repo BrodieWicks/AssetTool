@@ -31,6 +31,14 @@ devices can synchronise while hosted AI remains mock and paid processing locked.
 
 ## Reopen on the iPhone without deleting app data
 
+The original working phone entry was identified as port **8083**, served from
+the separate checkout **`C:\Users\Brodie\AssetTool`**. It was still on `main` at
+`e5ea36d`, had no public `.env`, and its native bundle lacked cloud configuration
+and import controls. Port 8082 served the updated Documents checkout. The owner
+confirmed that the old Expo Go entry still displayed the original history.
+Use the original 8083 entry when checking/importing that history. Both checkout
+folders are retained; no device databases or media have been deleted.
+
 Keep Expo Go, this project and its existing data installed. Do not clear Expo Go
 storage, delete SQLite/media files or reinstall the app. Preserve the project
 slug `impulse-inspect` and its bundle identifier. Save or stop any active
@@ -39,15 +47,16 @@ recording before reloading.
 In Windows PowerShell, from the existing repository:
 
 ```powershell
+Set-Location "$env:USERPROFILE\AssetTool"
 git switch codex/cloud-development-setup
-npx expo start --lan --port 8082 --clear
+npx expo start --lan --port 8083 --clear
 ```
 
-Only run this if Metro is stopped; it was restarted on port 8082 during setup.
+Only run this if Metro is stopped; the original 8083 launch is restarted during setup.
 The `--clear` flag clears Metro's bundle cache, not device SQLite or evidence.
 Use the new QR/Expo link on the same Wi-Fi. The setup-session LAN link is
-`exp://192.168.50.33:8082`; it changes if the PC's address changes. The generated
-QR is in ignored `.expo/impulse-inspect-dev-qr.png`. After reopening, expect
+`exp://192.168.50.33:8083`; it changes if the PC's address changes. Prefer reopening
+the existing 8083 entry in Expo Go. After reopening, expect
 **SUPABASE**, sign in with the existing app account, and select organisation
 `f2a13e3d-a82e-496d-bd01-6239635c6e8c`.
 
@@ -90,6 +99,14 @@ replacement data or resetting storage. It can indicate a different Expo Go
 experience/project sandbox. The PC cannot inspect the phone's filesystem;
 physical-device diagnosis remains necessary. The app does not erase that data.
 
+**Inspect local history on this device** now reports only existing mock database
+names/record counts and the current evidence-file count. Native inspection uses
+a separate SQLite connection with `PRAGMA query_only=ON`; it does not migrate
+schemas, read inspection contents, open other users' databases or send diagnostics
+to the backend. A populated legacy mock database can be explicitly selected for
+review. This screen cannot access another Expo experience's sandbox. The browser
+variant reads only IndexedDB metadata for its own origin.
+
 ## Verify both directions on physical devices
 
 1. Import one selected phone inspection and synchronise. On desktop synchronise
@@ -106,7 +123,8 @@ resolution and never silently overwrite dirty local records.
 
 ## Verification completed and remaining
 
-63 automated tests passed, including import integrity, duplicate/import restart
+65 automated tests passed, including read-only local diagnostics, exact-origin
+CORS enforcement, import integrity, duplicate/import restart
 behaviour, pending captures, lost save responses, corrupt downloads, tenant
 scope and a two-store photo/audio/edit round trip. 16 capture/report browser
 tests and eight authenticated-flow browser tests passed. The latter include

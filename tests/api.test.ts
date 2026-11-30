@@ -6,6 +6,42 @@ import { defaultSettings } from "../server/config";
 import { Processor } from "../server/processing";
 import { MockProvider } from "../server/providers";
 import { syntheticInspection } from "../src/synthetic";
+it("allows only explicitly configured development web origins", async () => {
+  const previous = process.env.ALLOWED_ORIGIN;
+  process.env.ALLOWED_ORIGIN = "http://localhost:8082, http://localhost:8083";
+  const store = new SqliteStore(":memory:", defaultSettings);
+  const app = await createApp({
+    store,
+    processor: new Processor(store, () => new MockProvider()),
+    authenticate: async () => {
+      throw Error("unused");
+    },
+    loadInspection: async () => {
+      throw Error("unused");
+    },
+    prepare: async () => ({ photos: [], audio: [] }),
+  });
+  try {
+    for (const origin of ["http://localhost:8082", "http://localhost:8083"])
+      expect(
+        (await app.inject({ url: "/health", headers: { origin } })).headers[
+          "access-control-allow-origin"
+        ],
+      ).toBe(origin);
+    expect(
+      (
+        await app.inject({
+          url: "/health",
+          headers: { origin: "https://unapproved.invalid" },
+        })
+      ).headers["access-control-allow-origin"],
+    ).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete process.env.ALLOWED_ORIGIN;
+    else process.env.ALLOWED_ORIGIN = previous;
+    await app.close();
+  }
+});
 it("requires authentication, rejects foreign organisations and restricts administration", async () => {
   const i = syntheticInspection(randomUUID);
   i.status = "finished";

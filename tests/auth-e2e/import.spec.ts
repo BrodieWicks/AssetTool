@@ -49,7 +49,9 @@ test("explicit local import preserves source and synchronises photo/audio betwee
         };
       else if (path.endsWith("/user")) body = user;
       else if (path.endsWith("/organisation_members"))
-        body = req.headers().accept?.includes("vnd.pgrst.object") ? { organisation_id: org, role: "admin" } : [{ organisation_id: org, role: "admin" }];
+        body = req.headers().accept?.includes("vnd.pgrst.object")
+          ? { organisation_id: org, role: "admin" }
+          : [{ organisation_id: org, role: "admin" }];
       else if (path.endsWith("/inspection_templates")) body = [];
       else if (path.endsWith("/inspections")) {
         const id = url.searchParams.get("id")?.replace("eq.", "");
@@ -142,6 +144,14 @@ test("explicit local import preserves source and synchronises photo/audio betwee
     { scope: `impulse-demo-${DEMO_ORG}`, record: original },
   );
   await login(page);
+  await page
+    .getByRole("button", {
+      name: "Inspect local history on this device",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByText(/1 local record\(s\)/)).toBeVisible();
+  expect(cloud.size).toBe(0);
   await page
     .getByRole("button", { name: "Review local mock inspections" })
     .click();
