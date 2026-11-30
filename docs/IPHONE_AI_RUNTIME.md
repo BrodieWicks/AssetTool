@@ -62,6 +62,22 @@ The USD 2 organisation lifetime / USD 0.25 inspection budgets, three-photo and
 remains enforced independently of the live provider configuration. No migration,
 credential change, evidence deletion or paid API call is part of this fix.
 
+Post-deployment verification initially found the first-test runtime flag set to
+`true`, contrary to the earlier configuration record. Its existing Preview
+environment variable was explicitly reset to `false` and the development backend
+redeployed. No paid request was made during that interval. The application ledger
+still contained zero jobs, zero expenditure and zero held reservations.
+
+Final development deployment `dpl_C5Cpe48J9vLSYEgMBT1noTBtGx9V` runs executable
+commit `06e5260`. Its stable `/ready` endpoint confirms key presence only, a closed
+first-paid-test gate and the unchanged limits. An unauthenticated synthetic
+`/estimate` probe returns 401 and produces the expected sanitised route log.
+The subsequent log window also contains a `/process` 403; the ledger remains zero.
+[Linux CI](https://github.com/BrodieWicks/AssetTool/actions/runs/46335124580)
+passed for the fix. The original `C:\Users\Brodie\AssetTool` checkout was updated
+and its port-8083 Metro server restarted with the cache cleared; the served iOS
+bundle contains the new helpers and correct Supabase project configuration.
+
 ## Verification and physical iPhone refresh
 
 Regression tests cover native Blob bytes and duplicate checksums, deadlines without
