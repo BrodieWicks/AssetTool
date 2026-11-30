@@ -114,8 +114,18 @@ two isolated signed-in browser contexts importing, uploading/downloading media,
 editing on desktop, pulling back, repeat-import prevention and unchanged source
 IndexedDB. Those browser services are intercepted synthetic fixtures, not the
 hosted Supabase service. TypeScript, emitted server smoke checks and web export
-passed. Real iPhone SQLite/media, hosted storage/JWT round trips and playback
+passed. A real desktop browser sign-in and authenticated hosted inspection
+upload succeeded; the synthetic inspection `5225f974-c9cd-4bdd-842c-4ff9e697f3c7`
+is retained as **Synthetic cloud sync verification**, revision 2. Its synthetic
+photo is a labelled stub, not a Storage object. The hosted administrator API
+loaded through the signed-in UI and showed the backend paid lock, USD 2/0.25
+budgets, three-photo/60-second limits, zero operations and USD 0 expenditure.
+Real iPhone SQLite/media, hosted photo/audio storage round trips and playback
 across physical devices still need the checklist above.
+
+The compatible development backend is deployed from `8491637` to Vercel
+deployment `dpl_MefPD5nhKqkZGyazQeaVStBDoHH7`, explicit staging target, Sydney.
+The stable backend URL is unchanged. No production release was made.
 
 No SQL migration is needed: optional import provenance is part of the existing
 inspection JSON document. Existing schemas/grants/RLS and private storage stay

@@ -2,6 +2,8 @@
 
 ## Current state
 
+Update: the [device synchronisation/import revision](DEVICE_SYNC.md) is deployed to the same development backend from executable commit `8491637`. Desktop sign-in, authenticated synthetic inspection upload and the hosted administrator dashboard now pass. The dashboard confirms the backend paid lock and USD 0 expenditure. The iOS bundle was rebuilt with the same project/backend; explicit mock-history import is available. Real physical iPhone/desktop photo/audio transfer remains pending. Older account-pending statements below describe the earlier setup checkpoint; use DEVICE_SYNC.md for current sync verification and preserved history.
+
 The Supabase development database and Vercel Hobby backend are configured. The owner saved the backend secret privately; its value was never retrieved. Ordinary HTTPS requests return 200 from `/health` and the database-backed `/ready`. Processing rejects absent, invalid and local-demo sessions with 401. AI remains mock, paid processing is locked off, and the ledger has zero jobs and USD 0 estimated expenditure.
 
 The owner clarified that this is a personal, non-commercial hobby prototype and explicitly approved removing the additional Vercel login from this development API. Supabase JWT and organisation permission checks remain enforced. No subscription upgrades, purchases, paid AI requests, unrelated project changes or completed production releases occurred. Source work remains on `codex/cloud-development-setup` in [draft PR #1](https://github.com/BrodieWicks/AssetTool/pull/1); `main` is unchanged.
