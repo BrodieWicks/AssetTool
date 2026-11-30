@@ -16,6 +16,10 @@ Git-ignored repository-root `.env`. This documentation placeholder is not the
 key. Only the public/publishable key belongs in that file. No service-role or
 OpenAI key belongs in Expo configuration.
 
+The same four public values are also saved in the original checkout at
+`C:\Users\Brodie\AssetTool\.env`, which is Git-ignored. Its previously clean
+`main` checkout was switched to the development branch without discarding edits.
+
 The Expo frontend currently runs locally; the Vercel development deployment
 hosts the API. Web, native and API configuration target the Sydney development
 Supabase project `upijkvzhlxxppnshowdy`. The rebuilt iOS bundle was inspected for
@@ -144,6 +148,11 @@ across physical devices still need the checklist above.
 The compatible development backend is deployed from `8491637` to Vercel
 deployment `dpl_MefPD5nhKqkZGyazQeaVStBDoHH7`, explicit staging target, Sydney.
 The stable backend URL is unchanged. No production release was made.
+
+The subsequent 8083/history-diagnostics revision is commit `98c6264`, deployed as
+`dpl_HxNMYbu7kTiy7aeedtkBy6hMfoLE`. Preview/Development CORS now explicitly
+allows `http://localhost:8082,http://localhost:8083`; other origins receive no
+allow-origin header. Supabase JWT and organisation checks remain required.
 
 No SQL migration is needed: optional import provenance is part of the existing
 inspection JSON document. Existing schemas/grants/RLS and private storage stay

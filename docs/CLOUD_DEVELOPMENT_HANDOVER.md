@@ -2,6 +2,8 @@
 
 ## Current state
 
+Original launch correction: the owner's iPhone used the separate checkout `C:\Users\Brodie\AssetTool` on port **8083**, still at `e5ea36d` without public cloud configuration. That clean checkout is now on `codex/cloud-development-setup`, has the same Git-ignored public `.env`, and serves the updated iOS bundle on 8083. The previous phone entry still showed its original history according to the owner. Reopen that original entry to import; read-only on-device diagnostics are available if necessary. Both local web origins 8082/8083 are explicitly allowed by Preview CORS. See DEVICE_SYNC.md; no phone records/media were reset.
+
 Update: the [device synchronisation/import revision](DEVICE_SYNC.md) is deployed to the same development backend from executable commit `8491637`. Desktop sign-in, authenticated synthetic inspection upload and the hosted administrator dashboard now pass. The dashboard confirms the backend paid lock and USD 0 expenditure. The iOS bundle was rebuilt with the same project/backend; explicit mock-history import is available. Real physical iPhone/desktop photo/audio transfer remains pending. Older account-pending statements below describe the earlier setup checkpoint; use DEVICE_SYNC.md for current sync verification and preserved history.
 
 The Supabase development database and Vercel Hobby backend are configured. The owner saved the backend secret privately; its value was never retrieved. Ordinary HTTPS requests return 200 from `/health` and the database-backed `/ready`. Processing rejects absent, invalid and local-demo sessions with 401. AI remains mock, paid processing is locked off, and the ledger has zero jobs and USD 0 estimated expenditure.
