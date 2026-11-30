@@ -142,8 +142,17 @@ is retained as **Synthetic cloud sync verification**, revision 2. Its synthetic
 photo is a labelled stub, not a Storage object. The hosted administrator API
 loaded through the signed-in UI and showed the backend paid lock, USD 2/0.25
 budgets, three-photo/60-second limits, zero operations and USD 0 expenditure.
-Real iPhone SQLite/media, hosted photo/audio storage round trips and playback
-across physical devices still need the checklist above.
+The owner reopened the original 8083 entry, confirmed all four original local
+inspections were visible, and reported successful copying/synchronisation.
+Hosted SQL confirms **four imported inspections with four distinct source IDs,
+four photo manifests, five audio manifests and nine private Storage objects**.
+The evidence bucket remains private and AI jobs remain zero. Original mock
+records/media were not deleted or moved by import. The remaining real-device
+check is desktop authenticated media download/preview/playback and a desktop
+edit pulled back to the iPhone. A fresh desktop sign-in is required before that
+step; neither browser sessions nor private credentials are exported to automate it.
+
+The deployed executable revision also passed [Linux CI](https://github.com/BrodieWicks/AssetTool/actions/runs/46329716348).
 
 The compatible development backend is deployed from `8491637` to Vercel
 deployment `dpl_MefPD5nhKqkZGyazQeaVStBDoHH7`, explicit staging target, Sydney.
