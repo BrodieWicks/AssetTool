@@ -13,4 +13,7 @@ coverage/
 server-data/
 test-results/
 playwright-report/
+.vercel/
+supabase/.temp/
+.server-build/
 !.env.server.example

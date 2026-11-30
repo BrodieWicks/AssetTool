@@ -1,11 +1,22 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { inspectionSchema, type Inspection } from "../src/domain";
-import { settingsSchema } from "./config";
-import { Processor, processingPlan, type PreparedEvidence } from "./processing";
-import { ProcessingError, type Store } from "./store";
+import { inspectionSchema, type Inspection } from "../src/domain.js";
+import { settingsSchema } from "./config.js";
+import {
+  Processor,
+  processingPlan,
+  type PreparedEvidence,
+} from "./processing.js";
+import { ProcessingError, type Store } from "./store.js";
+import {
+  developmentPolicy,
+  enforcePolicy,
+  requireFirstPaidTestApproval,
+  requestDeadline,
+  type ProcessingPolicy,
+} from "./policy.js";
 export interface Identity {
   organisationId: string;
   userId: string;
@@ -14,6 +25,9 @@ export interface Identity {
 export interface AppDependencies {
   store: Store;
   processor: Processor;
+  policy?: ProcessingPolicy;
+  readiness?: () => Promise<void>;
+  openAIKeyConfigured?: () => boolean;
   authenticate: (token: string, org: string) => Promise<Identity>;
   loadInspection: (id: string, identity: Identity) => Promise<Inspection>;
   prepare: (
@@ -23,9 +37,33 @@ export interface AppDependencies {
   ) => Promise<PreparedEvidence>;
 }
 export async function createApp(d: AppDependencies) {
-  const app = Fastify({ bodyLimit: 1024 * 1024, logger: false });
+  const policy = d.policy || developmentPolicy;
+  const app = Fastify({
+    bodyLimit: 1024 * 1024,
+    logger: false,
+    genReqId: () => randomUUID(),
+  });
+  app.addHook("onResponse", async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (
+      process.env.SERVER_MODE === "supabase" &&
+      (route === "/estimate" || route === "/process")
+    )
+      console.info(
+        "[Impulse Inspect API]",
+        JSON.stringify({
+          route,
+          method: request.method,
+          status: reply.statusCode,
+          requestId: request.id,
+        }),
+      );
+  });
   await app.register(cors, {
-    origin: process.env.ALLOWED_ORIGIN || "http://localhost:8081",
+    origin: (process.env.ALLOWED_ORIGIN || "http://localhost:8081")
+      .split(",")
+      .map((origin: string) => origin.trim())
+      .filter(Boolean),
     methods: ["GET", "POST", "PUT"],
   });
   app.setErrorHandler((error: Error, _request, reply) => {
@@ -69,6 +107,28 @@ export async function createApp(d: AppDependencies) {
     status: "ok",
     service: "impulse-inspect",
   }));
+  app.get("/ready", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      if (!d.readiness) throw new Error("Readiness is not configured.");
+      await d.readiness();
+      return {
+        status: "ready",
+        service: "impulse-inspect",
+        ai: {
+          openAIKeyConfigured: d.openAIKeyConfigured?.() === true,
+          liveProcessingEnabled: policy.paidProcessingEnabled,
+          firstPaidTestApproved: policy.firstPaidTestApproved,
+          limits: policy.ceilings,
+        },
+      };
+    } catch {
+      return reply.status(503).send({
+        error: "backend_unavailable",
+        message: "Backend connectivity check failed.",
+      });
+    }
+  });
   const requestSchema = z
     .object({
       organisationId: z.uuid(),
@@ -80,6 +140,7 @@ export async function createApp(d: AppDependencies) {
   const loadPrepared = async (
     body: z.infer<typeof requestSchema>,
     id: Identity,
+    checkDeadline: () => void,
   ) => {
     const inspection = inspectionSchema.parse(
       await d.loadInspection(body.inspectionId, id),
@@ -93,6 +154,20 @@ export async function createApp(d: AppDependencies) {
         400,
       );
     const settings = await d.store.settings(id.organisationId);
+    enforcePolicy(settings, policy);
+    // Every recording needs its own transcription operation. Bound the number
+    // of retained audio buffers before any downloads (duration alone is insufficient).
+    if (
+      inspection.observations
+        .flatMap((o) => o.evidence)
+        .filter((e) => e.kind === "audio").length >
+      settings.maxOperationsPerInspection
+    )
+      throw new ProcessingError(
+        "media_limit",
+        "Inspection recording count exceeds the processing allowance.",
+        429,
+      );
     if (
       inspection.observations
         .flatMap((o) => o.evidence)
@@ -124,7 +199,8 @@ export async function createApp(d: AppDependencies) {
       );
     // Prepare ALL evidence first so total audio limits use server-measured durations.
     const prepared = new Map<string, PreparedEvidence>();
-    for (const o of inspection.observations)
+    for (const o of inspection.observations) {
+      checkDeadline();
       prepared.set(
         o.id,
         await d.prepare(
@@ -133,6 +209,7 @@ export async function createApp(d: AppDependencies) {
           !body.observationId || o.id === body.observationId,
         ),
       );
+    }
 
     const audioSeconds = inspection.observations
       .flatMap((o) => o.evidence)
@@ -156,10 +233,11 @@ export async function createApp(d: AppDependencies) {
     return { inspection, settings, observations, prepared, fingerprint };
   };
   app.post("/estimate", async (request) => {
+    const checkDeadline = requestDeadline();
     const body = requestSchema.parse(request.body);
     const id = await identity(request.headers, body.organisationId);
     const { inspection, settings, observations, prepared, fingerprint } =
-      await loadPrepared(body, id);
+      await loadPrepared(body, id, checkDeadline);
     const jobs = await d.store.usage(id.organisationId);
     const existing = new Map(jobs.map((j) => [j.key, j]));
     const plans = observations.flatMap((o) => {
@@ -188,6 +266,8 @@ export async function createApp(d: AppDependencies) {
     return {
       fingerprint,
       provider: settings.provider,
+      paidProcessingEnabled: policy.paidProcessingEnabled,
+      firstPaidTestApproved: policy.firstPaidTestApproved,
       model: settings.model,
       transcriptionModel: settings.transcriptionModel,
       currency: "USD",
@@ -216,10 +296,13 @@ export async function createApp(d: AppDependencies) {
     };
   });
   app.post("/process", async (request) => {
+    const checkDeadline = requestDeadline();
     const body = requestSchema.parse(request.body);
     const id = await identity(request.headers, body.organisationId);
     const { inspection, settings, observations, prepared, fingerprint } =
-      await loadPrepared(body, id);
+      await loadPrepared(body, id, checkDeadline);
+    enforcePolicy(settings, policy, true);
+    requireFirstPaidTestApproval(settings, policy);
     if (settings.provider !== "mock" && body.quoteFingerprint !== fingerprint)
       throw new ProcessingError(
         "estimate_required",
@@ -235,6 +318,7 @@ export async function createApp(d: AppDependencies) {
             o,
             prepared.get(o.id)!,
             settings,
+            () => checkDeadline(true),
           ),
         );
       } catch (error) {
@@ -255,17 +339,16 @@ export async function createApp(d: AppDependencies) {
       .parse(request.params);
     await identity(request.headers, organisationId, true);
     const jobs = await d.store.usage(organisationId);
-    return { jobs, settings: await d.store.settings(organisationId) };
+    return { jobs, settings: await d.store.settings(organisationId), policy };
   });
   app.put("/admin/:organisationId/settings", async (request) => {
     const { organisationId } = z
       .object({ organisationId: z.uuid() })
       .parse(request.params);
     await identity(request.headers, organisationId, true);
-    await d.store.setSettings(
-      organisationId,
-      settingsSchema.parse(request.body),
-    );
+    const settings = settingsSchema.parse(request.body);
+    enforcePolicy(settings, policy, true);
+    await d.store.setSettings(organisationId, settings);
     return { saved: true };
   });
   return app;

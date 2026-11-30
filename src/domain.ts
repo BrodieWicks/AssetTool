@@ -139,6 +139,15 @@ export const inspectionSchema = z
     observations: z.array(observationSchema).max(100),
     reportSummary: z.string().max(12000),
     synthetic: z.boolean(),
+    localImport: z
+      .object({
+        sourceInspectionId: z.uuid(),
+        sourceOrganisationId: z.uuid(),
+        importedAt: z.iso.datetime(),
+        suggestionsOrigin: z.literal("local-mock"),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -257,7 +266,7 @@ export function validateSuggestion(
     .filter(Boolean)
     .join(" ");
   const supplied = observation.text + " " + observation.transcript;
-  const measurements =
+  const measurements: string[] =
     generated.match(
       /\b\d+(?:\.\d+)?\s*(?:mm|cm|metres?|meters?|m²|m2|kpa|mpa|°c|kg|kn)\b/gi,
     ) || [];

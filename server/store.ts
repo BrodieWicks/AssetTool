@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { emptyUsage, type Usage } from "../src/domain";
-import { settingsSchema, type Settings } from "./config";
+import { emptyUsage, type Usage } from "../src/domain.js";
+import { settingsSchema, type Settings } from "./config.js";
 
 export type JobState = "running" | "succeeded" | "failed" | "uncertain";
 export interface Job {

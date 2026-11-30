@@ -7,15 +7,15 @@ import {
   type Inspection,
   type Observation,
   type Usage,
-} from "../src/domain";
-import type { Settings } from "./config";
-import { ProcessingError, type Store, type Job } from "./store";
+} from "../src/domain.js";
+import type { Settings } from "./config.js";
+import { ProcessingError, type Store, type Job } from "./store.js";
 import {
   ProviderFailure,
   type AIProvider,
   type AudioInput,
   type PhotoInput,
-} from "./providers";
+} from "./providers.js";
 export interface PreparedEvidence {
   photos: PhotoInput[];
   audio: AudioInput[];
@@ -58,6 +58,9 @@ export function processingPlan(
     provider: settings.provider,
     model: settings.model,
     transcriptionModel: settings.transcriptionModel,
+    ...(settings.reasoningEffort
+      ? { reasoningEffort: settings.reasoningEffort }
+      : {}),
     input: settings.inputUsdPerMillion,
     output: settings.outputUsdPerMillion,
     audio: settings.audioUsdPerMinute,
@@ -131,7 +134,9 @@ export class Processor {
     upper: number,
     call: () => Promise<{ value: unknown; usage: Usage }>,
     validate: (v: unknown) => T,
+    beforeOperation: () => void,
   ) {
+    beforeOperation();
     const reservation = await this.store.reserve(
       key,
       i.organisationId,
@@ -191,6 +196,7 @@ export class Processor {
     o: Observation,
     evidence: PreparedEvidence,
     approvedSettings?: Settings,
+    beforeOperation: () => void = () => {},
   ) {
     const settings =
       approvedSettings || (await this.store.settings(i.organisationId));
@@ -239,6 +245,7 @@ export class Processor {
             .parse(v),
           cacheRoot: planned.rootKey,
         }),
+        beforeOperation,
       );
       transcripts.push(r.value.text);
       jobs.push(r);
@@ -256,6 +263,7 @@ export class Processor {
       plan.analysis.upper,
       () => provider.analyse({ ...o, transcript }, evidence.photos, settings),
       (v) => validateSuggestion(v, { ...o, transcript }),
+      beforeOperation,
     );
     jobs.push(r);
     return {

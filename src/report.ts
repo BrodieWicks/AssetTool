@@ -7,10 +7,24 @@ export const escapeHtml = (text: string) =>
         c
       ]!,
   );
-export function draftGroups(i:Inspection) {
- const groups=new Map<string,{section:string;label:string;observationIds:string[]}>();
- for(const o of i.observations){const usable=o.review!=='rejected'?o.suggestion:null;const section=usable?.reportSection||'Recorded observations';const label=usable?.groupLabel||[o.area,o.room].filter(Boolean).join(' / ')||'Ungrouped';const key=(section+'|'+label).trim().toLowerCase();const group=groups.get(key)||{section,label,observationIds:[]};group.observationIds.push(o.id);groups.set(key,group);}
- return [...groups.values()];
+export function draftGroups(i: Inspection) {
+  const groups = new Map<
+    string,
+    { section: string; label: string; observationIds: string[] }
+  >();
+  for (const o of i.observations) {
+    const usable = o.review !== "rejected" ? o.suggestion : null;
+    const section = usable?.reportSection || "Recorded observations";
+    const label =
+      usable?.groupLabel ||
+      [o.area, o.room].filter(Boolean).join(" / ") ||
+      "Ungrouped";
+    const key = (section + "|" + label).trim().toLowerCase();
+    const group = groups.get(key) || { section, label, observationIds: [] };
+    group.observationIds.push(o.id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 export function reportHtml(
   i: Inspection,
@@ -18,7 +32,9 @@ export function reportHtml(
   brand = i.templateConfiguration.brand,
 ): string {
   const e = escapeHtml;
-  const grouped=draftGroups(i).flatMap(g=>g.observationIds.map(id=>i.observations.find(o=>o.id===id)!));
+  const grouped = draftGroups(i).flatMap((g) =>
+    g.observationIds.map((id) => i.observations.find((o) => o.id === id)!),
+  );
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     @page{size:A4;margin:18mm}body{font-family:Arial,sans-serif;color:#173436;font-size:11px;line-height:1.6}
     h1{font-size:29px;margin:4px 0}h2{font-size:18px}h3{font-size:14px}.brand{letter-spacing:3px;color:#167165;font-weight:bold}
@@ -28,6 +44,7 @@ export function reportHtml(
   </style></head><body><div class="brand">${e(brand)}</div><h1>${e(i.templateConfiguration.reportTitle)}</h1>
   <span class="tag">${i.synthetic ? "SYNTHETIC DEMONSTRATION · " : ""}${i.status === "approved" ? "INSPECTOR REVIEWED" : "DRAFT · REVIEW REQUIRED"}</span>
   <h2>${e(i.site || "Site not entered")}</h2><div class="meta">Customer: ${e(i.customer)}<br>Inspection: ${e(i.id)}<br>Captured: ${e(i.createdAt)}<br>Type: ${e(i.template)}</div>
+  ${i.localImport ? `<p class="meta">Imported local mock snapshot. Imported AI suggestions were simulated drafts. Original local inspection: ${e(i.localImport.sourceInspectionId)}. Inspector findings require review.</p>` : ""}
   <p>Location readings describe the device position, not a precise asset location.</p>
   <p>${e(i.description)}</p><h2>Inspector report summary</h2><p>${e(i.reportSummary)}</p>
   <h2>AI executive summary · unverified draft</h2><p>${e(
@@ -42,7 +59,7 @@ export function reportHtml(
       (
         o,
         index,
-      ) => `<article><h2>AI suggested section/group · unverified: ${e(o.review!=="rejected" ? [o.suggestion?.reportSection,o.suggestion?.groupLabel].filter(Boolean).join(" / ") || "Recorded observations" : "Recorded observations")}</h2><h3>${index + 1}. ${e([o.area, o.room, o.asset].filter(Boolean).join(" / ") || "Observation")}</h3>
+      ) => `<article><h2>AI suggested section/group · unverified: ${e(o.review !== "rejected" ? [o.suggestion?.reportSection, o.suggestion?.groupLabel].filter(Boolean).join(" / ") || "Recorded observations" : "Recorded observations")}</h2><h3>${index + 1}. ${e([o.area, o.room, o.asset].filter(Boolean).join(" / ") || "Observation")}</h3>
   <span class="tag">${o.review === "approved" ? "VERIFIED BY INSPECTOR" : o.review === "rejected" ? "AI SUGGESTION REJECTED" : "UNVERIFIED · REVIEW REQUIRED"}</span>
   <p>${e(o.review === "approved" ? o.verifiedText : o.text || "No inspector text recorded.")}</p>
   ${o.suggestion && o.review !== "rejected" ? '<div class="meta"><strong>AI draft · unverified</strong><p>' + e(o.suggestion.professionalDescription || "") + "</p><p>Likely asset: " + e(o.suggestion.likelyAssetType || "Unknown") + " · Group: " + e(o.suggestion.groupLabel || "Ungrouped") + "</p><p>Suggested follow-ups: " + e((o.suggestion.followUpActions || []).join("; ")) + "</p><p>Limitations: " + e((o.suggestion.limitations || []).join("; ")) + "</p><p>Supporting evidence: " + e((o.suggestion.supportingEvidenceIds || []).join(", ")) + "</p></div>" : ""}

@@ -144,13 +144,13 @@ test("administrator reads and saves limits through the local backend", async ({
   await expect(
     page.getByText("Models & allowances", { exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Per-inspection spending limit (USD)").fill("0.75");
+  await page.getByLabel("Per-inspection spending limit (USD)").fill("0.20");
   await page
     .getByRole("button", { name: "Save configuration", exact: true })
     .click();
   await expect(
     page.getByLabel("Per-inspection spending limit (USD)"),
-  ).toHaveValue("0.75");
+  ).toHaveValue("0.2");
 });
 test("browser camera retains an original and resized copy with reported location accuracy", async ({
   page,

@@ -5,8 +5,8 @@ import {
   providerSuggestionSchema,
   type Observation,
   type Usage,
-} from "../src/domain";
-import type { Settings } from "./config";
+} from "../src/domain.js";
+import type { Settings } from "./config.js";
 
 export interface PhotoInput {
   id: string;
@@ -124,6 +124,9 @@ export class OpenAIProvider implements AIProvider {
         model: settings.model,
         store: false,
         max_output_tokens: settings.maxOutputTokens,
+        ...(settings.reasoningEffort
+          ? { reasoning: { effort: settings.reasoningEffort } }
+          : {}),
         instructions: inspectionPrompt,
         input: [
           {
