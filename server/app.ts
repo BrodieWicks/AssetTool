@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { inspectionSchema, type Inspection } from "../src/domain.js";
 import { settingsSchema } from "./config.js";
@@ -38,7 +38,27 @@ export interface AppDependencies {
 }
 export async function createApp(d: AppDependencies) {
   const policy = d.policy || developmentPolicy;
-  const app = Fastify({ bodyLimit: 1024 * 1024, logger: false });
+  const app = Fastify({
+    bodyLimit: 1024 * 1024,
+    logger: false,
+    genReqId: () => randomUUID(),
+  });
+  app.addHook("onResponse", async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (
+      process.env.SERVER_MODE === "supabase" &&
+      (route === "/estimate" || route === "/process")
+    )
+      console.info(
+        "[Impulse Inspect API]",
+        JSON.stringify({
+          route,
+          method: request.method,
+          status: reply.statusCode,
+          requestId: request.id,
+        }),
+      );
+  });
   await app.register(cors, {
     origin: (process.env.ALLOWED_ORIGIN || "http://localhost:8081")
       .split(",")

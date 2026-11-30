@@ -35,6 +35,9 @@ It binds to `127.0.0.1:8787`, uses durable development SQLite accounting, and on
 
 ## Validate
 
+For the pre-confirmation iPhone processing failure and exact port-8083 refresh
+commands, see [iPhone AI runtime investigation](docs/IPHONE_AI_RUNTIME.md).
+
 ```sh
 npm run check
 npx playwright install chromium

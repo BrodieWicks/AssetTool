@@ -55,6 +55,11 @@ import {
 } from "./src/files";
 import { apiRequest, liveMode, supabase, recoveryIntent } from "./src/supabase";
 import PasswordRecovery from "./src/PasswordRecovery";
+import { blobBytes } from "./src/blobBytes";
+import {
+  processingFailure,
+  type ProcessingStage,
+} from "./src/processingDiagnostics";
 import { supabaseTransport, syncInspection } from "./src/sync";
 import { pullInspections } from "./src/pullInspections";
 import { importLocalInspection, mockWorkspaceScope } from "./src/localImport";
@@ -166,6 +171,7 @@ function Workspace() {
   >(null);
   const [importSelection, setImportSelection] = useState<string[]>([]);
   const importLock = useRef(false);
+  const processingLock = useRef(false);
   const [importScope, setImportScope] = useState(mockWorkspaceScope);
   const [localDiagnostics, setLocalDiagnostics] =
     useState<LocalDiagnostics | null>(null);
@@ -389,7 +395,9 @@ function Workspace() {
     currentRef.current = inspection;
     setCurrent(inspection);
     setSelected(inspection.observations[0]?.id || null);
-    captureLabels.current = carryCaptureLabels(inspection.observations.at(-1));
+    captureLabels.current = carryCaptureLabels(
+      inspection.observations[inspection.observations.length - 1],
+    );
     setPage("capture");
     setEditing(false);
     draftRef.current = null;
@@ -858,7 +866,7 @@ function Workspace() {
             throw new Error(
               "Historical evidence could not be downloaded. Retry synchronisation.",
             );
-          return new Uint8Array(await file.arrayBuffer());
+          return blobBytes(file);
         },
       });
       const next = await store.list();
@@ -879,7 +887,7 @@ function Workspace() {
     }
   }
   async function processInspection(targetId?: string, regenerate = false) {
-    if (!currentRef.current || !store) return;
+    if (!currentRef.current || !store || processingLock.current) return;
     let snapshot = currentRef.current;
     if (snapshot.status === "capturing") {
       setMessage("Finish the inspection before processing.");
@@ -894,6 +902,8 @@ function Workspace() {
       };
       save(snapshot);
     }
+    processingLock.current = true;
+    let stage: ProcessingStage = "local_save";
     setBusy(true);
     setMessage("");
     try {
@@ -932,6 +942,7 @@ function Workspace() {
         );
       } else {
         if (!acceptedQuote.current) {
+          stage = "photo_preparation";
           setProgress("Preparing saved originals; no paid request sent");
           const prepared = await prepareInspection(
             store,
@@ -942,7 +953,10 @@ function Workspace() {
           snapshot = prepared.document;
           currentRef.current = snapshot;
           setCurrent(snapshot);
+          if (prepared.failures.length)
+            throw prepared.errors[0] || new Error("Photo preparation failed.");
         }
+        stage = "synchronisation";
         setProgress("Synchronising original evidence");
         await syncInspection(
           store,
@@ -950,6 +964,7 @@ function Workspace() {
           supabaseTransport(supabase!, readBytes, sha256),
         );
         if (!acceptedQuote.current) {
+          stage = "estimate";
           setProgress("Estimating provider usage; no paid request sent");
           const quote = await apiRequest("/estimate", org, {
             method: "POST",
@@ -967,6 +982,7 @@ function Workspace() {
         setProgress(
           "Processing requested evidence. Keep this screen open; requests use the durable job cache.",
         );
+        stage = "paid_request";
         const result = await apiRequest("/process", org, {
           method: "POST",
           body: JSON.stringify({
@@ -978,6 +994,7 @@ function Workspace() {
             ...(targetId ? { observationId: targetId } : {}),
           }),
         });
+        stage = "apply_results";
         if (currentRef.current?.updatedAt !== snapshot.updatedAt)
           throw new Error(
             "Inspection changed during processing. Cached results are available on the next processing request.",
@@ -1006,11 +1023,15 @@ function Workspace() {
             : "AI suggestions ready for inspector review. Usage recorded by the backend.",
         );
       }
+      stage = "persist_report";
       await flushWrites();
       setPage("report");
     } catch (e) {
-      errorMessage(e);
+      const failure = processingFailure(stage, e);
+      console.warn("[Impulse Inspect processing]", failure.diagnostic);
+      setMessage(failure.message);
     } finally {
+      processingLock.current = false;
       acceptedQuote.current = null;
       setBusy(false);
       setProgress("");

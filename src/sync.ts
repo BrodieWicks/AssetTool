@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { inspectionSchema, type Inspection } from "./domain";
 import type { LocalStore } from "./storage.types";
+import { blobBytes } from "./blobBytes";
 export interface SyncTransport {
   save(document: Inspection, expected: number): Promise<number>;
   upload(path: string, uri: string, mime: string): Promise<void>;
@@ -129,8 +130,7 @@ export function supabaseTransport(
         if (
           downloadError ||
           !existing ||
-          (await sha(new Uint8Array(await existing.arrayBuffer()))) !==
-            (await sha(bytes))
+          (await sha(await blobBytes(existing))) !== (await sha(bytes))
         )
           throw new Error(
             "Existing evidence differs. Original evidence was not overwritten.",
