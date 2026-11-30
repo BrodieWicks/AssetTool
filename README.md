@@ -67,6 +67,8 @@ See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md
 
 The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the migrated Sydney Supabase project and healthy Vercel Hobby development API. Live health/database readiness, unauthenticated rejection and transactional database isolation/budget checks pass. The owner's confirmed Auth account has administrator membership; successful app sign-in and signed-in workflow testing remain pending. Local public configuration is ready on Expo port 8082, and paid processing stays locked off.
 
+For iPhone/desktop configuration, preserved mock history and explicit snapshot import, follow [device synchronisation](docs/DEVICE_SYNC.md). Import checks original photo/audio checksums, retains the old workspace, avoids repeated copies and uploads only on explicit synchronisation. Paid AI stays disabled during verification.
+
 ## Continuous mobile capture
 
 The workspace now has docked capture actions and a separate observation editor. See [mobile capture changes and device checklist](docs/MOBILE_CAPTURE.md).

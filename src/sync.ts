@@ -1,10 +1,34 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Inspection } from "./domain";
+import { inspectionSchema, type Inspection } from "./domain";
 import type { LocalStore } from "./storage.types";
 export interface SyncTransport {
   save(document: Inspection, expected: number): Promise<number>;
   upload(path: string, uri: string, mime: string): Promise<void>;
   manifest(inspection: Inspection): Promise<void>;
+  lookup?(
+    id: string,
+  ): Promise<{ document: Inspection; revision: number } | null>;
+}
+export function cloudDocument(document: Inspection): Inspection {
+  const remote: Inspection = JSON.parse(JSON.stringify(document));
+  for (const ev of remote.observations.flatMap((o) => o.evidence)) {
+    ev.originalUri = "";
+    ev.aiUri = null;
+    if (ev.kind === "photo" && !ev.aiPath) {
+      ev.preparation = "pending";
+      ev.preparationError = null;
+    }
+  }
+  return remote;
+}
+function canonical(value: any): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => JSON.stringify(k) + ":" + canonical(value[k]))
+      .join(",")}}`;
+  return JSON.stringify(value);
 }
 // The queue is the persistent dirty flag + attempts/backoff on each local record.
 // One explicit sync drains it. Restarting retains every pending entry.
@@ -25,6 +49,18 @@ export async function syncInspection(
   }
   let revision = record.remoteRevision;
   try {
+    if (transport.lookup) {
+      const remote = await transport.lookup(id);
+      if (remote && remote.revision !== revision) {
+        if (canonical(remote.document) !== canonical(cloudDocument(document)))
+          throw new Error(
+            "Sync conflict: preserve local changes and resolve remote revision.",
+          );
+        // Recover a committed save whose HTTP response/acknowledgement was lost.
+        revision = remote.revision;
+        await store.acknowledge(id, record.localVersion, revision);
+      }
+    }
     if (revision === 0) {
       revision = await transport.save(document, 0);
       await store.acknowledge(id, record.localVersion, revision); // parent exists; queue stays pending
@@ -52,17 +88,23 @@ export function supabaseTransport(
   sha: (bytes: Uint8Array) => Promise<string>,
 ): SyncTransport {
   return {
+    lookup: async (id) => {
+      const { data, error } = await db
+        .from("inspections")
+        .select("document,revision")
+        .eq("id", id)
+        .maybeSingle();
+      if (error) throw error;
+      return data
+        ? {
+            document: inspectionSchema.parse(data.document),
+            revision: data.revision,
+          }
+        : null;
+    },
     save: async (document, expected) => {
       // Local URIs are device-private and are never persisted on the server.
-      const remote: Inspection = JSON.parse(JSON.stringify(document));
-      for (const ev of remote.observations.flatMap((o) => o.evidence)) {
-        ev.originalUri = "";
-        ev.aiUri = null;
-        if (ev.kind === "photo" && !ev.aiPath) {
-          ev.preparation = "pending";
-          ev.preparationError = null;
-        }
-      }
+      const remote = cloudDocument(document);
       const { data, error } = await db.rpc("save_inspection", {
         p_document: remote,
         p_expected_revision: expected,

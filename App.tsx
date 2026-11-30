@@ -56,6 +56,8 @@ import {
 import { apiRequest, liveMode, supabase, recoveryIntent } from "./src/supabase";
 import PasswordRecovery from "./src/PasswordRecovery";
 import { supabaseTransport, syncInspection } from "./src/sync";
+import { pullInspections } from "./src/pullInspections";
+import { importLocalInspection, mockWorkspaceScope } from "./src/localImport";
 import CaptureCamera from "./src/CaptureCamera";
 import { draftGroups } from "./src/report";
 import { persistPhoto, recoverPhotos } from "./src/photoCapture";
@@ -155,6 +157,11 @@ function Workspace() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [store, setStore] = useState<LocalStore | null>(null);
+  const [importCandidates, setImportCandidates] = useState<
+    LocalRecord[] | null
+  >(null);
+  const [importSelection, setImportSelection] = useState<string[]>([]);
+  const importLock = useRef(false);
   const storeRef = useRef<LocalStore | null>(null);
   const saveFailure = useRef<unknown>(null);
   const writes = useRef(Promise.resolve());
@@ -246,6 +253,8 @@ function Workspace() {
     setStore(null);
     storeRef.current = null;
     setRecords([]);
+    setImportCandidates(null);
+    setImportSelection([]);
     void openLocalStore(`${userId}-${org}`)
       .then(async (local) => {
         if (!active) return;
@@ -744,6 +753,69 @@ function Workspace() {
       setBusy(false);
     }
   }
+  async function reviewLocalImports(recover = false) {
+    setBusy(true);
+    try {
+      const source = await openLocalStore(mockWorkspaceScope);
+      if (recover) {
+        const failures = await recoverPhotos(source, photoIO);
+        if (failures.length)
+          throw new Error(
+            "Some original captures still need recovery. No imports were made.",
+          );
+      }
+      setImportCandidates(await source.list());
+      setImportSelection([]);
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function copyLocalImports() {
+    if (!store || !supabase || !editor || importLock.current) return;
+    importLock.current = true;
+    setBusy(true);
+    try {
+      await flushWrites();
+      const { data: member, error } = await supabase
+        .from("organisation_members")
+        .select("role")
+        .eq("organisation_id", org)
+        .eq("user_id", userId)
+        .single();
+      if (error || !member || !["admin", "inspector"].includes(member.role))
+        throw new Error(
+          "Current organisation permission could not be verified. Originals remain on this device.",
+        );
+      const source = await openLocalStore(mockWorkspaceScope);
+      let copied = 0,
+        skipped = 0;
+      for (const id of importSelection) {
+        const result = await importLocalInspection(source, store, id, org, {
+          read: readBytes,
+          hash: sha256,
+          remote: async (id) =>
+            (await supabaseTransport(supabase!, readBytes, sha256).lookup!(id))
+              ?.document || null,
+        });
+        if (result.imported) copied++;
+        else skipped++;
+      }
+      setRecords(await store.list());
+      setImportCandidates(null);
+      setImportSelection([]);
+      setMessage(
+        `${copied} inspection(s) copied; ${skipped} already imported. Local originals remain intact. Select Synchronise queue to upload/pull; no AI was requested.`,
+      );
+    } catch (e) {
+      errorMessage(e);
+      setRecords(await store.list());
+    } finally {
+      importLock.current = false;
+      setBusy(false);
+    }
+  }
   async function sync(id?: string) {
     if (!store || !supabase) {
       setMessage(
@@ -766,52 +838,20 @@ function Workspace() {
         .eq("organisation_id", org)
         .order("updated_at", { ascending: false });
       if (error) throw error;
-      for (const row of data || []) {
-        const local = await store.get(row.document.id);
-        if (local?.dirty) continue;
-        for (const ev of (row.document as Inspection).observations.flatMap(
-          (o) => o.evidence,
-        )) {
-          if (ev.synthetic) continue;
-          const existing = local?.document.observations
-            .flatMap((o) => o.evidence)
-            .find((e) => e.id === ev.id);
-          ev.originalUri = existing?.originalUri || "";
-          ev.aiUri = existing?.aiUri || null;
-          if (ev.kind === "photo") {
-            ev.preparation =
-              existing?.preparation || (ev.aiUri ? "ready" : "pending");
-            ev.preparationError = existing?.preparationError || null;
-          }
-          for (const variant of ["original", "ai"] as const) {
-            const path = variant === "original" ? ev.originalPath : ev.aiPath;
-            if (!path || (variant === "original" ? ev.originalUri : ev.aiUri))
-              continue;
-            const { data: file, error: downloadError } = await supabase.storage
-              .from("inspection-evidence")
-              .download(path);
-            if (downloadError || !file)
-              throw new Error(
-                "Historical evidence could not be downloaded. Retry synchronisation.",
-              );
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            if (variant === "original" && (await sha256(bytes)) !== ev.sha256)
-              throw new Error("Downloaded evidence checksum mismatch.");
-            const uri = await writeBytes(
-              bytes,
-              `${ev.id}-${variant}`,
-              ev.kind === "photo"
-                ? "jpg"
-                : ev.mimeType.includes("webm")
-                  ? "webm"
-                  : "m4a",
+      await pullInspections(store, org, data || [], {
+        hash: sha256,
+        write: writeBytes,
+        download: async (path) => {
+          const { data: file, error } = await supabase!.storage
+            .from("inspection-evidence")
+            .download(path);
+          if (error || !file)
+            throw new Error(
+              "Historical evidence could not be downloaded. Retry synchronisation.",
             );
-            if (variant === "original") ev.originalUri = uri;
-            else ev.aiUri = uri;
-          }
-        }
-        await store.importRemote(row.document, row.revision);
-      }
+          return new Uint8Array(await file.arrayBuffer());
+        },
+      });
       const next = await store.list();
       setRecords(next);
       const updated = next.find(
@@ -1178,6 +1218,15 @@ function Workspace() {
               </Pressable>
             </View>
           )}
+          {current?.localImport && (
+            <View style={appStyles.notice}>
+              <Text style={styles.body}>
+                Imported from this device's local mock workspace. Imported AI
+                suggestions are simulated drafts, not verified observations. The
+                original local inspection is retained.
+              </Text>
+            </View>
+          )}
           {liveMode && (
             <View style={styles.row}>
               {memberships.map((m) => (
@@ -1205,6 +1254,70 @@ function Workspace() {
           )}
           {page === "inspections" && (
             <>
+              {liveMode && editor && (
+                <View style={styles.card}>
+                  <Text style={styles.h2}>
+                    Bring local inspections into your organisation
+                  </Text>
+                  <Text style={styles.body}>
+                    Review this device's local mock workspace. Copy only
+                    selected inspections to organisation {org}. Original photos,
+                    voice notes and local records stay on this device. Copies
+                    upload only when you select Synchronise queue.
+                  </Text>
+                  {importCandidates === null ? (
+                    <Button
+                      title="Review local mock inspections"
+                      secondary
+                      disabled={!store || busy}
+                      onPress={() => void reviewLocalImports()}
+                    />
+                  ) : (
+                    <>
+                      <Text style={styles.body}>
+                        {importCandidates.length} local inspection(s).
+                        Previously imported snapshots are skipped; later source
+                        edits are not merged automatically.
+                      </Text>
+                      {importCandidates.map((r) => (
+                        <Button
+                          key={r.document.id}
+                          secondary
+                          disabled={busy}
+                          title={`${importSelection.includes(r.document.id) ? "Selected" : "Select"}: ${r.document.site || r.document.customer || "Untitled inspection"} · ${r.document.observations.length} observations · ${r.document.synthetic ? "synthetic" : "local capture"}`}
+                          onPress={() =>
+                            setImportSelection((s) =>
+                              s.includes(r.document.id)
+                                ? s.filter((id) => id !== r.document.id)
+                                : [...s, r.document.id],
+                            )
+                          }
+                        />
+                      ))}
+                      <Button
+                        title={`Copy ${importSelection.length} selected inspection(s)`}
+                        disabled={busy || !importSelection.length}
+                        onPress={() => void copyLocalImports()}
+                      />
+                      <Button
+                        title="Recover interrupted local captures"
+                        secondary
+                        disabled={busy}
+                        onPress={() => void reviewLocalImports(true)}
+                      />
+                      <Button
+                        title="Cancel import"
+                        secondary
+                        disabled={busy}
+                        onPress={() => {
+                          setImportCandidates(null);
+                          setImportSelection([]);
+                        }}
+                      />
+                    </>
+                  )}
+                </View>
+              )}
               <View style={[styles.row, { justifyContent: "space-between" }]}>
                 <View style={{ gap: 7 }}>
                   <Text style={styles.h1}>Every detail. Captured.</Text>
@@ -1347,6 +1460,7 @@ function Workspace() {
                           {r.document.status.toUpperCase()}
                         </Badge>
                         {r.document.synthetic && <Badge>SYNTHETIC</Badge>}
+                        {r.document.localImport && <Badge>LOCAL IMPORT</Badge>}
                         {liveMode && (
                           <Text style={{ color: colors.muted, fontSize: 10 }}>
                             {r.dirty

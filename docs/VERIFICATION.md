@@ -12,6 +12,8 @@ Hosted PostgreSQL checks also passed using transaction-local role/claim simulati
 
 ## Verified
 
+The [device synchronisation/import revision](DEVICE_SYNC.md) passes **63 automated tests, 16 capture/report browser tests and eight authenticated-flow browser tests**, plus TypeScript, emitted server checks and web export. Two browser contexts exercise explicit import, photo/audio transfer and edits in both directions using intercepted synthetic Auth/Storage/database services. Original mock records remain unchanged and repeated imports are skipped. Physical iPhone/hosted round trips remain pending; these tests do not prove a real device transfer.
+
 | Boundary                        | Evidence                                                                                                                                                                                                              |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | TypeScript                      | `npm run typecheck`                                                                                                                                                                                                   |
