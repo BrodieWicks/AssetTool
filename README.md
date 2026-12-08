@@ -4,6 +4,8 @@ An offline-first field inspection app built with React Native, Expo, TypeScript 
 
 **Development implementation, not a validated engineering assessment system.** Read [verification and limitations](docs/VERIFICATION.md) before using real inspection data. No payments, 3D scanning or robotics are implemented.
 
+The [8 December live AI validation report](docs/LIVE_AI_TEST_2026-12-08.md) records genuine paid text/photo/voice/mixed processing, review/export and unchanged-request caching on the hosted development backend. It includes expenditure, the retained earlier uncertain reservation, known failures and the pending physical iPhone acceptance checklist. Earlier setup records below describe previous paid-lock checkpoints.
+
 ![Inspection workspace](docs/screenshots/workspace.png)
 
 ## Run the synthetic workflow

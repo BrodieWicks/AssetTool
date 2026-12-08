@@ -14,6 +14,7 @@ import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
 import { inspectionSchema, newInspection, newObservation } from "../src/domain";
 import { supabaseTransport } from "../src/sync";
+import { reportHtml } from "../src/report";
 import { guardLiveSubmission } from "./live-ai-budget";
 
 // Opt-in, real-money development verifier. Never run from the normal test suite.
@@ -98,10 +99,16 @@ const transport = supabaseTransport(
 const [action, target = "text"] = process.argv.slice(2);
 // Cross-process guard: never run two paid submissions against a stale journal.
 // A crash leaves the lock in place for deliberate ledger review.
-const dispatchLock =
-  action === "process" || action === "cached" || action === "new-fixture"
-    ? openSync(file("dispatch.lock"), "wx")
-    : null;
+const dispatchLock = [
+  "process",
+  "cached",
+  "new-fixture",
+  "arm-ui",
+  "settle-ui",
+  "regenerate",
+].includes(action || "")
+  ? openSync(file("dispatch.lock"), "wx")
+  : null;
 try {
   if (action === "setup" || action === "new-fixture") {
     const journal =
@@ -234,15 +241,52 @@ try {
     assert(remote, "Fixture is missing.");
     const i = inspectionSchema.parse(remote.document);
     const o = i.observations.find((o) => o.room === target);
-    assert(o, "Unknown observation target.");
+    assert(o || target === "all", "Unknown observation target.");
     const payload = {
       organisationId: i.organisationId,
       inspectionId: i.id,
-      observationId: o.id,
+      ...(o ? { observationId: o.id } : {}),
     };
     const journal = read("journal.json");
     const before = await usage();
-    if (action === "regenerate") {
+    if (action === "export") {
+      assert(
+        i.status === "approved" &&
+          i.observations.every((o) => o.review === "approved"),
+      );
+      const images: Record<string, string> = {};
+      for (const ev of i.observations
+        .flatMap((o) => o.evidence)
+        .filter((ev) => ev.kind === "photo")) {
+        const bytes = readFileSync(file("padlock.jpg"));
+        assert.equal(hash(bytes), ev.sha256);
+        images[ev.id] =
+          "data:image/jpeg;base64," +
+          (
+            await sharp(bytes)
+              .rotate()
+              .resize({
+                width: 1280,
+                height: 1280,
+                fit: "inside",
+                withoutEnlargement: true,
+              })
+              .jpeg({ quality: 75 })
+              .toBuffer()
+          ).toString("base64");
+      }
+      write("ai-assisted-report.json", i);
+      writeFileSync(file("ai-assisted-report.html"), reportHtml(i, images));
+      console.log(
+        JSON.stringify({
+          status: i.status,
+          approvedFindings: i.observations.length,
+          revision: remote.revision,
+          paidRequests: 0,
+        }),
+      );
+    } else if (action === "regenerate") {
+      assert(o, "Regenerate one observation explicitly.");
       const own = before.jobs.filter((j: any) => j.inspectionId === i.id);
       assert(
         !own.some((j: any) => ["running", "uncertain"].includes(j.state)),
@@ -263,6 +307,61 @@ try {
           paidRequests: 0,
         }),
       );
+    } else if (action === "arm-ui") {
+      assert(target === "all");
+      const quote = await api("/estimate", payload);
+      assert(
+        quote.status === 200 &&
+          !quote.value.blocked &&
+          !quote.value.allowanceExceeded,
+      );
+      guardLiveSubmission(
+        journal.submissions,
+        i.id,
+        totals(before.jobs).liabilityUsd,
+        quote.value.estimatedUsd,
+      );
+      const entry = {
+        number: journal.submissions.length + 1,
+        inspectionId: i.id,
+        target: "all-ui",
+        state: "pending",
+        maximumUsd: quote.value.estimatedUsd,
+        newOperations: quote.value.newOperations,
+        beforeJobs: before.jobs.length,
+        beforeRecordedUsd: totals(before.jobs).recordedUsd,
+        startedAt: new Date().toISOString(),
+      };
+      journal.submissions.push(entry);
+      write("journal.json", journal);
+      write("ui-quote.json", quote);
+      console.log(JSON.stringify(entry));
+    } else if (action === "settle-ui") {
+      const entry = journal.submissions.at(-1);
+      assert(
+        entry?.state === "pending" &&
+          entry.target === "all-ui" &&
+          entry.inspectionId === i.id,
+      );
+      assert(
+        before.jobs.length === entry.beforeJobs + entry.newOperations,
+        "Unexpected job count: reconcile UI attempt.",
+      );
+      const held = before.jobs.some(
+        (j: any) =>
+          j.inspectionId === i.id && ["running", "uncertain"].includes(j.state),
+      );
+      const delta = totals(before.jobs).recordedUsd - entry.beforeRecordedUsd;
+      assert(delta <= entry.maximumUsd + 1e-9);
+      Object.assign(entry, {
+        state: held ? "unknown" : "completed",
+        finishedAt: new Date().toISOString(),
+        recordedIncrementUsd: delta,
+        totals: totals(before.jobs),
+      });
+      write("journal.json", journal);
+      write("usage.json", before);
+      console.log(JSON.stringify(entry));
     } else if (action === "provider-check") {
       const result = await api(
         `/admin/${config.organisationId}/provider-check`,
@@ -364,22 +463,33 @@ try {
             !result.value.failure,
             "Processing failed; inspect recorded usage before further action.",
           );
-          assert.equal(result.value.results.length, 1);
+          assert.equal(
+            result.value.results.length,
+            target === "all" ? i.observations.length : 1,
+          );
           if (action === "cached") {
-            assert(result.value.results[0].cached);
+            assert(result.value.results.every((r: any) => r.cached));
             assert.equal(after.jobs.length, before.jobs.length);
             assert.equal(totals(after.jobs).recordedUsd, t.recordedUsd);
           }
-          for (const r of result.value.results) {
-            const original = i.observations.find(
-              (o) => o.id === r.observationId,
-            )!;
-            original.suggestion = r.suggestion;
-            original.transcript = r.transcript;
+          if (action !== "cached") {
+            for (const r of result.value.results) {
+              const original = i.observations.find(
+                (o) => o.id === r.observationId,
+              )!;
+              original.suggestion = r.suggestion;
+              original.transcript = r.transcript;
+            }
+            i.status = "review";
+            const revision = await transport.save(i, remote.revision);
+            write("inspection.json", { document: i, revision });
+          } else {
+            assert.equal(
+              (await transport.lookup!(i.id))?.revision,
+              remote.revision,
+              "Cached processing must not change approved report data.",
+            );
           }
-          i.status = "review";
-          const revision = await transport.save(i, remote.revision);
-          write("inspection.json", { document: i, revision });
         } catch (e) {
           // A received failed result retains its known journal state. Network or
           // accounting failure leaves pending and requires manual reconciliation.

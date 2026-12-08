@@ -1,5 +1,7 @@
 # Live AI configuration — 30 November 2026
 
+Historical pre-test configuration. For the authorised paid tests after the owner replaced the expired/invalid key, see [8 December live validation](LIVE_AI_TEST_2026-12-08.md). That report records the currently deployed development behaviour, expenditure and remaining physical iPhone checks.
+
 The owner saved `OPENAI_API_KEY` directly in Vercel. It was initially assigned
 to Production; its existing Secret was reassigned to **Preview only** through
 the connector without reading, decrypting or replacing its value. No credential
