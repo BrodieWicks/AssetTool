@@ -28,6 +28,9 @@ export interface AppDependencies {
   policy?: ProcessingPolicy;
   readiness?: () => Promise<void>;
   openAIKeyConfigured?: () => boolean;
+  providerCheck?: (
+    settings: import("./config.js").Settings,
+  ) => Promise<unknown>;
   authenticate: (token: string, org: string) => Promise<Identity>;
   loadInspection: (id: string, identity: Identity) => Promise<Inspection>;
   prepare: (
@@ -340,6 +343,26 @@ export async function createApp(d: AppDependencies) {
     await identity(request.headers, organisationId, true);
     const jobs = await d.store.usage(organisationId);
     return { jobs, settings: await d.store.settings(organisationId), policy };
+  });
+  app.post("/admin/:organisationId/provider-check", async (request) => {
+    const { organisationId } = z
+      .object({ organisationId: z.uuid() })
+      .parse(request.params);
+    await identity(request.headers, organisationId, true);
+    if (!d.providerCheck)
+      throw new ProcessingError(
+        "unavailable",
+        "Provider diagnostics are unavailable.",
+        400,
+      );
+    const settings = await d.store.settings(organisationId);
+    if (settings.provider !== "openai")
+      throw new ProcessingError(
+        "unavailable",
+        "Configure the OpenAI provider first.",
+        400,
+      );
+    return d.providerCheck(settings);
   });
   app.put("/admin/:organisationId/settings", async (request) => {
     const { organisationId } = z

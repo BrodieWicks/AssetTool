@@ -54,6 +54,10 @@ export async function createConfiguredApp() {
     // Presence only: never return, hash, log, or validate the credential through
     // a provider request during deployment readiness checks.
     openAIKeyConfigured: () => !local && !!process.env.OPENAI_API_KEY?.trim(),
+    providerCheck: local
+      ? undefined
+      : (s) =>
+          new OpenAIProvider(process.env.OPENAI_API_KEY || "").checkModels(s),
     readiness: async () => {
       if (!supabase) {
         await store.usage(DEMO_ORG);

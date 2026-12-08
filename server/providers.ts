@@ -36,9 +36,44 @@ export class ProviderFailure extends Error {
     message: string,
     public usage = emptyUsage(),
     public uncertain = false,
+    public diagnostic?: {
+      status: number;
+      code: string;
+      requestId: string | null;
+    },
   ) {
     super(message);
   }
+}
+// Never log provider messages, request bodies, headers or arbitrary error fields.
+// Error codes are mapped to a closed vocabulary before leaving this adapter.
+const providerErrorCodes = new Set([
+  "invalid_api_key",
+  "insufficient_quota",
+  "rate_limit_exceeded",
+  "model_not_found",
+  "invalid_json_schema",
+  "unsupported_parameter",
+  "unsupported_value",
+  "invalid_value",
+  "permission_denied",
+  "invalid_request_error",
+]);
+async function safeProviderDiagnostic(response: Response) {
+  let code = "unclassified";
+  try {
+    const body = await response.json();
+    if (providerErrorCodes.has(body?.error?.code)) code = body.error.code;
+    else if (providerErrorCodes.has(body?.error?.type)) code = body.error.type;
+  } catch {
+    /* No response content is exposed. */
+  }
+  const id = response.headers.get("x-request-id");
+  return {
+    status: response.status,
+    code,
+    requestId: id && /^req_[a-zA-Z0-9_-]{1,160}$/.test(id) ? id : null,
+  };
 }
 export class MockProvider implements AIProvider {
   readonly name = "mock";
@@ -71,6 +106,34 @@ export class OpenAIProvider implements AIProvider {
   ) {
     if (!key) throw new Error("Backend OPENAI_API_KEY is required.");
   }
+  // Explicit administrator diagnostic: model metadata GETs have no inference cost.
+  // Does not dispatch a completion, transcribe evidence, or alter billing jobs.
+  async checkModels(settings: Settings) {
+    const results = [];
+    for (const model of [settings.model, settings.transcriptionModel]) {
+      try {
+        const response = await this.request(
+          `https://api.openai.com/v1/models/${encodeURIComponent(model)}`,
+          {
+            headers: { Authorization: `Bearer ${this.key}` },
+            signal: AbortSignal.timeout(15000),
+          },
+        );
+        results.push({
+          model,
+          available: response.ok,
+          ...(response.ok ? {} : await safeProviderDiagnostic(response)),
+        });
+      } catch {
+        results.push({
+          model,
+          available: false,
+          code: "connection_unavailable",
+        });
+      }
+    }
+    return { inferenceRequests: 0, models: results };
+  }
   private async send(
     path: string,
     body: string | FormData,
@@ -97,12 +160,16 @@ export class OpenAIProvider implements AIProvider {
     }
     // Conservatively hold the reservation for any non-success response. An HTTP error
     // does not prove no billable work occurred. Never expose provider response bodies.
-    if (!response.ok)
+    if (!response.ok) {
+      const diagnostic = await safeProviderDiagnostic(response);
+      console.warn("[Impulse Inspect provider]", JSON.stringify(diagnostic));
       throw new ProviderFailure(
         `Provider HTTP ${response.status}; reconciliation required.`,
         emptyUsage(),
         true,
+        diagnostic,
       );
+    }
     try {
       return await response.json();
     } catch {

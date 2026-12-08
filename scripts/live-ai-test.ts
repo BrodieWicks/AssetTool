@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import { parseBuffer } from "music-metadata";
+import sharp from "sharp";
+import { inspectionSchema, newInspection, newObservation } from "../src/domain";
+import { supabaseTransport } from "../src/sync";
+
+// Opt-in, real-money development verifier. Never run from the normal test suite.
+// Credentials and the durable submission journal stay in ignored server-data.
+const dir = resolve("server-data/live-ai");
+const file = (name: string) => resolve(dir, name);
+const read = (name: string) => JSON.parse(readFileSync(file(name), "utf8"));
+const write = (name: string, value: unknown) => {
+  writeFileSync(file(name), JSON.stringify(value, null, 2));
+};
+const config = read("credentials.json");
+assert.equal(
+  process.env.EXPO_PUBLIC_SUPABASE_URL,
+  "https://upijkvzhlxxppnshowdy.supabase.co",
+);
+assert.equal(
+  process.env.EXPO_PUBLIC_API_URL,
+  "https://impulse-inspect-dev-brodies-projects-42b5a416.vercel.app",
+);
+assert(
+  config.organisationId &&
+    config.organisationId !== "f2a13e3d-a82e-496d-bd01-6239635c6e8c",
+);
+const client = createClient(
+  process.env.EXPO_PUBLIC_SUPABASE_URL!,
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!,
+  {
+    auth: { persistSession: false, autoRefreshToken: false },
+  },
+);
+const auth = await client.auth.signInWithPassword({
+  email: config.email,
+  password: config.password,
+});
+assert(!auth.error && auth.data.session, "Dedicated test sign-in failed.");
+const token = auth.data.session.access_token;
+const api = async (path: string, body?: unknown, authorised = true) => {
+  const start = performance.now();
+  const response = await fetch(process.env.EXPO_PUBLIC_API_URL + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(authorised ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(230_000),
+  });
+  return {
+    status: response.status,
+    value: await response.json(),
+    seconds: (performance.now() - start) / 1000,
+  };
+};
+const usage = async () => {
+  const r = await api(`/admin/${config.organisationId}/usage`);
+  assert.equal(r.status, 200);
+  assert.equal(r.value.settings.organisationBudgetUsd, 1);
+  assert.equal(r.value.settings.inspectionBudgetUsd, 0.25);
+  return r.value;
+};
+const totals = (jobs: any[]) => ({
+  recordedUsd: jobs.reduce((n, j) => n + j.usage.estimatedUsd, 0),
+  outstandingUsd: jobs
+    .filter((j) => ["running", "uncertain"].includes(j.state))
+    .reduce((n, j) => n + Math.max(j.reservedUsd, j.usage.estimatedUsd), 0),
+  liabilityUsd: jobs.reduce(
+    (n, j) =>
+      n +
+      (["running", "uncertain"].includes(j.state)
+        ? Math.max(j.reservedUsd, j.usage.estimatedUsd)
+        : j.usage.estimatedUsd),
+    0,
+  ),
+  jobs: jobs.length,
+});
+const hash = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const transport = supabaseTransport(
+  client,
+  async (uri) => new Uint8Array(readFileSync(uri)),
+  async (b) => hash(b),
+);
+const [action, target = "text"] = process.argv.slice(2);
+try {
+  if (action === "setup") {
+    assert(
+      !existsSync(file("inspection.json")),
+      "Fixture already exists; never replace a test with billing history.",
+    );
+    assert.equal((await usage()).jobs.length, 0);
+    const i = newInspection(randomUUID(), config.organisationId);
+    i.site = "Live AI acceptance fixture 2026-12-08";
+    i.customer = "Dedicated non-sensitive test";
+    i.description =
+      "Public reference photo: Rusty Padlock.jpg by Garretttaggs, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:Rusty_Padlock.jpg . Audio is locally synthesised test speech, not a field recording. Photo originals retained; AI derivatives resize and strip metadata.";
+    const definitions = [
+      [
+        "text",
+        "door hinge paint flaking, didnt check it moves. need closer look",
+        false,
+        false,
+      ],
+      ["photo", "", true, false],
+      ["voice", "", false, true],
+      ["mixed", "paint worn on lock body. operation not tested", true, true],
+    ] as const;
+    const photo = readFileSync(file("padlock.jpg"));
+    const audio = readFileSync(file("voice.m4a"));
+    const metadata = await sharp(photo).metadata();
+    const seconds = (
+      await parseBuffer(audio, { mimeType: "audio/mp4" }, { duration: true })
+    ).format.duration!;
+    assert(seconds > 0 && seconds * 2 < 60);
+    for (const [label, text, withPhoto, withVoice] of definitions) {
+      const o = newObservation(randomUUID(), {
+        area: "Test workshop",
+        room: label,
+        asset: "",
+      });
+      o.text = text;
+      for (const kind of ["photo", "audio"] as const) {
+        if (!(kind === "photo" ? withPhoto : withVoice)) continue;
+        const id = randomUUID();
+        const bytes = kind === "photo" ? photo : audio;
+        o.evidence.push({
+          id,
+          kind,
+          originalUri: file(kind === "photo" ? "padlock.jpg" : "voice.m4a"),
+          aiUri: null,
+          originalPath: `${i.organisationId}/${i.id}/${id}/original.${kind === "photo" ? "jpg" : "m4a"}`,
+          aiPath: null,
+          capturedAt: new Date().toISOString(),
+          location: null,
+          durationSeconds: kind === "audio" ? seconds : 0,
+          mimeType: kind === "photo" ? "image/jpeg" : "audio/mp4",
+          sha256: hash(bytes),
+          width: kind === "photo" ? metadata.width! : 0,
+          height: kind === "photo" ? metadata.height! : 0,
+          synthetic: false,
+          preparation: "pending",
+        });
+      }
+      i.observations.push(o);
+    }
+    // Real Auth JWT + client RPC and private Storage, using the application's transport.
+    let revision = await transport.save(i, 0);
+    write("inspection.json", { document: i, revision });
+    for (const ev of i.observations.flatMap((o) => o.evidence)) {
+      await transport.upload(ev.originalPath!, ev.originalUri, ev.mimeType);
+      await transport.upload(ev.originalPath!, ev.originalUri, ev.mimeType);
+      const downloaded = await client.storage
+        .from("inspection-evidence")
+        .download(ev.originalPath!);
+      assert(!downloaded.error && downloaded.data);
+      assert.equal(
+        hash(new Uint8Array(await downloaded.data.arrayBuffer())),
+        ev.sha256,
+      );
+    }
+    await transport.manifest(i);
+    await transport.manifest(i);
+    i.status = "finished";
+    revision = await transport.save(i, revision);
+    write("inspection.json", { document: i, revision });
+    write("journal.json", {
+      submissions: [],
+      checks: [
+        "JWT sign-in",
+        "authenticated inspection create",
+        "private photo/audio upload",
+        "duplicate upload and manifest",
+        "original download checksums",
+      ],
+      audioSecondsEach: seconds,
+    });
+    console.log(
+      JSON.stringify({
+        inspectionId: i.id,
+        observations: 4,
+        audioSecondsEach: seconds,
+        originalChecksums: "pass",
+      }),
+    );
+  } else {
+    const fixture = read("inspection.json");
+    const remote = await transport.lookup!(fixture.document.id);
+    assert(remote, "Fixture is missing.");
+    const i = inspectionSchema.parse(remote.document);
+    const o = i.observations.find((o) => o.room === target);
+    assert(o, "Unknown observation target.");
+    const payload = {
+      organisationId: i.organisationId,
+      inspectionId: i.id,
+      observationId: o.id,
+    };
+    const journal = read("journal.json");
+    const before = await usage();
+    if (action === "provider-check") {
+      const result = await api(
+        `/admin/${config.organisationId}/provider-check`,
+        {},
+      );
+      write("provider-check.json", result);
+      console.log(JSON.stringify(result));
+    } else if (action === "ledger") {
+      write("usage.json", before);
+      console.log(JSON.stringify(totals(before.jobs)));
+    } else if (action === "negative") {
+      assert.equal((await api("/estimate", payload, false)).status, 401);
+      assert.equal((await api("/process", payload)).status, 409);
+      const cross = await api(
+        `/admin/f2a13e3d-a82e-496d-bd01-6239635c6e8c/usage`,
+      );
+      assert.equal(cross.status, 403);
+      const foreignRead = await client
+        .from("inspections")
+        .select("id")
+        .eq("organisation_id", "f2a13e3d-a82e-496d-bd01-6239635c6e8c");
+      assert(!foreignRead.error && foreignRead.data.length === 0);
+      assert.equal((await usage()).jobs.length, before.jobs.length);
+      journal.checks.push(
+        "unauthenticated 401",
+        "unconfirmed process 409",
+        "foreign organisation API 403 and RLS empty",
+      );
+      write("journal.json", journal);
+      console.log(
+        "PASS authentication, organisation isolation and missing-confirmation rejection; no new jobs",
+      );
+    } else {
+      assert(
+        action === "estimate" || action === "process" || action === "cached",
+        "Unknown action.",
+      );
+      const quote = await api("/estimate", payload);
+      write(`estimate-${target}.json`, quote);
+      assert.equal(quote.status, 200, JSON.stringify(quote));
+      assert.equal(quote.value.provider, "openai");
+      assert(!quote.value.blocked && !quote.value.allowanceExceeded);
+      if (action === "estimate") {
+        assert.equal((await usage()).jobs.length, before.jobs.length);
+        console.log(JSON.stringify(quote));
+      } else {
+        assert(
+          journal.submissions.length < 20,
+          "20-submission assignment limit reached.",
+        );
+        assert(
+          !journal.submissions.some(
+            (s: any) => s.state === "pending" || s.state === "unknown",
+          ),
+          "Uncertain submission requires reconciliation, never retry.",
+        );
+        const t = totals(before.jobs);
+        assert(
+          t.outstandingUsd === 0 &&
+            t.liabilityUsd + quote.value.estimatedUsd <= 1,
+          "Assignment spend/reservation limit.",
+        );
+        assert(
+          quote.value.estimatedUsd <= quote.value.inspectionRemainingUsd &&
+            quote.value.inspectionRemainingUsd <= 0.25,
+        );
+        assert(
+          quote.value.paidProcessingEnabled &&
+            quote.value.firstPaidTestApproved,
+        );
+        if (action === "cached") assert.equal(quote.value.newOperations, 0);
+        const entry = {
+          number: journal.submissions.length + 1,
+          target,
+          state: "pending",
+          maximumUsd: quote.value.estimatedUsd,
+          startedAt: new Date().toISOString(),
+        };
+        journal.submissions.push(entry);
+        // Write before dispatch: a killed process cannot silently repeat a paid request.
+        write("journal.json", journal);
+        try {
+          const result = await api("/process", {
+            ...payload,
+            quoteFingerprint: quote.value.fingerprint,
+          });
+          write(`result-${target}-${entry.number}.json`, result);
+          const after = await usage();
+          write("usage.json", after);
+          entry.state = after.jobs.some((j: any) =>
+            ["running", "uncertain"].includes(j.state),
+          )
+            ? "unknown"
+            : "completed";
+          Object.assign(entry, {
+            status: result.status,
+            seconds: result.seconds,
+            failure: result.value.failure ?? null,
+            totals: totals(after.jobs),
+          });
+          write("journal.json", journal);
+          console.log(JSON.stringify({ ...entry, result: result.value }));
+          assert.equal(result.status, 200);
+          assert(
+            !result.value.failure,
+            "Processing failed; inspect recorded usage before further action.",
+          );
+          assert.equal(result.value.results.length, 1);
+          if (action === "cached") {
+            assert(result.value.results[0].cached);
+            assert.equal(after.jobs.length, before.jobs.length);
+            assert.equal(totals(after.jobs).recordedUsd, t.recordedUsd);
+          }
+          for (const r of result.value.results) {
+            const original = i.observations.find(
+              (o) => o.id === r.observationId,
+            )!;
+            original.suggestion = r.suggestion;
+            original.transcript = r.transcript;
+          }
+          i.status = "review";
+          const revision = await transport.save(i, remote.revision);
+          write("inspection.json", { document: i, revision });
+        } catch (e) {
+          // A received failed result retains its known journal state. Network or
+          // accounting failure leaves pending and requires manual reconciliation.
+          throw e;
+        }
+      }
+    }
+  }
+} finally {
+  await client.auth.signOut({ scope: "local" });
+}

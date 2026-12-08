@@ -173,13 +173,15 @@ export class Processor {
     } catch (error) {
       if (error instanceof ProviderFailure) usage = error.usage;
       const uncertain = error instanceof ProviderFailure && error.uncertain;
+      const diagnostic =
+        error instanceof ProviderFailure ? error.diagnostic : undefined;
       await this.store.settle(
         key,
         uncertain ? "uncertain" : "failed",
         null,
         usage,
         uncertain
-          ? "Provider outcome unknown; reconcile before any retry."
+          ? `Provider outcome unknown; reconcile before any retry.${diagnostic ? ` HTTP ${diagnostic.status}; ${diagnostic.code}; request ${diagnostic.requestId || "unavailable"}.` : ""}`
           : "Processing failed; no automatic retry.",
       );
       throw new ProcessingError(
