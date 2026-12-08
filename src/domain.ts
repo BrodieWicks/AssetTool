@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { findingContentSchema, reportDetailsSchema } from "./reportSettings.ts";
 
 export const templateIds = [
   "general",
@@ -113,6 +114,7 @@ export const observationSchema = z
     suggestion: suggestionSchema.nullable(),
     review: z.enum(["pending", "approved", "rejected"]),
     verifiedText: z.string().max(12000),
+    reportContent: findingContentSchema.optional(),
     reviewedAt: z.iso.datetime().nullable(),
     transcript: z.string().max(12000),
     generation: z.number().int().nonnegative(),
@@ -138,6 +140,7 @@ export const inspectionSchema = z
     status: z.enum(["capturing", "finished", "review", "approved"]),
     observations: z.array(observationSchema).max(100),
     reportSummary: z.string().max(12000),
+    reportDetails: reportDetailsSchema.optional(),
     synthetic: z.boolean(),
     localImport: z
       .object({

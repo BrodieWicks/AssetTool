@@ -4,12 +4,23 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "customConditions": [],
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "noEmit": false,
-    "allowImportingTsExtensions": false,
+    "allowImportingTsExtensions": true,
     "outDir": ".server-build",
-    "rootDir": "."
+    "rootDir": ".",
+    "rewriteRelativeImportExtensions": true
   },
-  "include": ["api/**/*.ts", "server/**/*.ts", "src/domain.ts"],
-  "exclude": ["node_modules", "dist", ".server-build"]
+  "include": [
+    "api/**/*.ts",
+    "server/**/*.ts",
+    "src/domain.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    ".server-build"
+  ]
 }

@@ -5,7 +5,7 @@ import { syntheticInspection } from "../src/synthetic";
 import { importLocalInspection, type ImportIO } from "../src/localImport";
 import { cloudDocument, syncInspection, type SyncTransport } from "../src/sync";
 import { pullInspections } from "../src/pullInspections";
-import { reportHtml } from "../src/report";
+import { auditReportHtml as reportHtml } from "../src/report";
 import {
   acknowledgedRecord,
   failedRecord,

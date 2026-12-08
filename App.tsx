@@ -73,6 +73,9 @@ import { persistPhoto, recoverPhotos } from "./src/photoCapture";
 import { deviceReading, recentLocation } from "./src/captureLocation";
 import { prepareInspection } from "./src/preparation";
 import Admin from "./src/Admin";
+import ReportBranding from "./src/ReportBranding";
+import ReportControls from "./src/ReportControls";
+import { blankFinding, blankDetails } from "./src/reportSettings";
 import CaptureDock from "./src/CaptureDock";
 import {
   hasCaptureContent,
@@ -108,7 +111,7 @@ function AudioEvidence({
 function Workspace() {
   const wide = useWindowDimensions().width >= 900;
   const [page, setPage] = useState<
-    "inspections" | "capture" | "report" | "admin"
+    "inspections" | "capture" | "report" | "admin" | "branding"
   >("inspections");
   const [records, setRecords] = useState<LocalRecord[]>([]);
   const [current, setCurrent] = useState<Inspection | null>(null);
@@ -322,6 +325,20 @@ function Workspace() {
   }, [page, editing, selected]);
   function save(next: Inspection) {
     if (!store) return;
+    const previous = currentRef.current;
+    if (
+      previous?.reportDetails?.reviewedAt &&
+      next.reportDetails?.reviewedAt === previous.reportDetails.reviewedAt &&
+      JSON.stringify({
+        ...previous,
+        status: next.status,
+        updatedAt: next.updatedAt,
+      }) !== JSON.stringify(next)
+    )
+      next = {
+        ...next,
+        reportDetails: { ...next.reportDetails, reviewedAt: null },
+      };
     const updated = { ...next, updatedAt: new Date().toISOString() };
     currentRef.current = updated;
     setCurrent(updated);
@@ -347,7 +364,19 @@ function Workspace() {
     if (saveFailure.current) throw saveFailure.current;
   }
   function updateInspection(patch: Partial<Inspection>) {
-    if (currentRef.current) save({ ...currentRef.current, ...patch });
+    if (currentRef.current) {
+      const next = { ...currentRef.current, ...patch };
+      if (
+        !patch.reportDetails?.reviewedAt &&
+        currentRef.current.reportDetails?.reviewedAt
+      )
+        next.reportDetails = {
+          ...currentRef.current.reportDetails,
+          ...patch.reportDetails,
+          reviewedAt: null,
+        };
+      save(next);
+    }
   }
   function updateObservation(
     id: string,
@@ -1061,7 +1090,12 @@ function Workspace() {
           { id: "report", label: "Report review", icon: "≡" },
         ]
       : []),
-    ...(admin ? [{ id: "admin", label: "AI expenditure", icon: "◴" }] : []),
+    ...(admin
+      ? [
+          { id: "admin", label: "AI expenditure", icon: "◴" },
+          { id: "branding", label: "Report branding", icon: "B" },
+        ]
+      : []),
   ];
   if (liveMode && !userId)
     return (
@@ -1903,6 +1937,13 @@ function Workspace() {
                   }}
                 />
               </View>
+              <ReportControls
+                inspection={current}
+                editable={editor}
+                onChange={updateInspection}
+                onError={setMessage}
+                beforeExport={flushWrites}
+              />
               <View style={appStyles.notice}>
                 <Text style={styles.body}>
                   AI categories, image usability checks and transcripts are
@@ -2068,6 +2109,50 @@ function Workspace() {
                       })
                     }
                   />
+                  {(
+                    ["asset", "category", "actions", "limitations"] as const
+                  ).map((key) => (
+                    <Field
+                      key={key}
+                      label={"Reviewed finding " + key}
+                      value={(o.reportContent || blankFinding)[key]}
+                      multiline
+                      editable={editor && !busy}
+                      onChangeText={(value) =>
+                        updateObservation(o.id, {
+                          reportContent: {
+                            ...(o.reportContent || blankFinding),
+                            [key]: value,
+                          },
+                          review: "pending",
+                          reviewedAt: null,
+                        })
+                      }
+                    />
+                  ))}
+                  {o.evidence
+                    .filter((e) => e.kind === "photo")
+                    .map((e, n) => (
+                      <Field
+                        key={e.id}
+                        label={"Photograph " + (n + 1) + " caption"}
+                        value={o.reportContent?.captions[e.id] || ""}
+                        editable={editor && !busy}
+                        onChangeText={(value) =>
+                          updateObservation(o.id, {
+                            reportContent: {
+                              ...(o.reportContent || blankFinding),
+                              captions: {
+                                ...(o.reportContent?.captions || {}),
+                                [e.id]: value,
+                              },
+                            },
+                            review: "pending",
+                            reviewedAt: null,
+                          })
+                        }
+                      />
+                    ))}
                   <View style={styles.row}>
                     <Button
                       title="Approve finding"
@@ -2145,8 +2230,13 @@ function Workspace() {
               </View>
             </>
           )}
+          {page === "branding" && admin && (
+            <ReportBranding organisationId={org} onError={setMessage} />
+          )}
           {page === "admin" && admin && (
-            <Admin organisationId={org} onError={setMessage} />
+            <>
+              <Admin organisationId={org} onError={setMessage} />
+            </>
           )}
         </ScrollView>
         {page === "capture" && current && (

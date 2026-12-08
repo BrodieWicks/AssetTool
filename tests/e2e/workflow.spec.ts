@@ -62,17 +62,28 @@ test("synthetic capture → explicit mock processing → inspector review → PD
   await page
     .getByRole("button", { name: "Mark report reviewed", exact: true })
     .click();
+  await context.setOffline(true);
+  const downloadEvent = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Export editable Word", exact: true })
+    .click();
+  const word = await downloadEvent;
+  expect(word.suggestedFilename()).toBe("inspection-report.docx");
+  expect(await word.failure()).toBeNull();
+  await context.setOffline(false);
   const popupEvent = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Export branded PDF ↗" }).click();
   const popup = await popupEvent;
   await expect(
-    popup.getByText(
-      "Synthetic inspector-verified finding. No measurements taken.",
-      { exact: true },
-    ),
+    popup
+      .getByText(
+        "Synthetic inspector-verified finding. No measurements taken.",
+        { exact: true },
+      )
+      .last(),
   ).toBeVisible();
   await expect(
-    popup.getByText("SYNTHETIC DEMONSTRATION", { exact: false }),
+    popup.getByText("SYNTHETIC EXAMPLE", { exact: false }),
   ).toBeVisible();
   await popup.close();
   expect(processingRequests).toHaveLength(0);

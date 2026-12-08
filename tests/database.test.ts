@@ -1,3 +1,4 @@
+import { defaultBranding } from "../src/reportSettings";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -67,6 +68,20 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
         anonymous_read: false,
       },
     ]);
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/20261208034430_report_engine.sql"),
+        "utf8",
+      ),
+    );
+    await db.exec(
+      readFileSync(
+        resolve(
+          "supabase/migrations/20261208035531_snapshot_reviewed_branding.sql",
+        ),
+        "utf8",
+      ),
+    );
     const user = randomUUID(),
       org = randomUUID(),
       foreignOrg = randomUUID();
@@ -138,6 +153,73 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
         )
       ).rows,
     ).toHaveLength(0);
+    await db.exec("reset role");
+    // Branding RLS and immutable report issuance use the same membership boundary.
+    await db.exec("set role authenticated");
+    await db.query(
+      "insert into public.report_branding(organisation_id,configuration) values($1,$2)",
+      [org, { companyName: "First branding" }],
+    );
+    await expect(
+      db.query(
+        "insert into public.report_branding(organisation_id,configuration) values($1,$2)",
+        [foreignOrg, {}],
+      ),
+    ).rejects.toThrow("row-level security");
+    expect(
+      (await db.query("select * from public.report_branding")).rows,
+    ).toHaveLength(1);
+    await expect(
+      db.query("select public.issue_report($1,1)", [a.id]),
+    ).rejects.toThrow("review required");
+    await db.exec("reset role");
+    a.status = "approved";
+    a.observations.forEach((o) => {
+      o.review = "approved";
+      o.verifiedText = "Reviewed condition";
+    });
+    a.reportDetails = {
+      reference: "TEST-001",
+      inspector: "Synthetic Inspector",
+      inspectionDate: "2026-12-08",
+      scope: "Visual",
+      limitations: "No testing",
+      reviewedAt: new Date().toISOString(),
+      revision: 1,
+      groupBy: "location",
+      branding: { ...defaultBranding, companyName: "First branding" },
+    };
+    await db.query("update public.inspections set document=$1 where id=$2", [
+      a,
+      a.id,
+    ]);
+    await db.exec("set role authenticated");
+    const issued = await db.query<{ id: string }>(
+      "select public.issue_report($1,1) as id",
+      [a.id],
+    );
+    expect(
+      (
+        await db.query<{ id: string }>(
+          "select public.issue_report($1,1) as id",
+          [a.id],
+        )
+      ).rows[0]!.id,
+    ).toBe(issued.rows[0]!.id);
+    await db.query(
+      "update public.report_branding set configuration=$1 where organisation_id=$2",
+      [{ companyName: "Changed branding" }, org],
+    );
+    expect(
+      (
+        await db.query<{ branding: { companyName: string } }>(
+          "select branding from public.issued_reports",
+        )
+      ).rows[0]!.branding.companyName,
+    ).toBe("First branding");
+    await expect(
+      db.query("update public.issued_reports set template_version='tampered'"),
+    ).rejects.toThrow("permission denied");
     await db.exec("reset role");
     const reserved = await db.query<{ result: any }>(
       "select public.reserve_ai_job($1,$2,$3,$4) as result",
