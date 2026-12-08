@@ -104,6 +104,12 @@ parallel free checks, invalidating other test sessions and producing intermitten
 401s. It now signs out only its own session. This was a test-harness defect, not an
 established application defect. The checks subsequently passed.
 
+Linux CI also exposed a browser-test race: an initial asynchronous camera permission
+read briefly rendered **Allow camera** despite the test pre-granting camera access.
+The control could disappear between the test's visibility check and click, causing
+two mobile tests to time out. Those tests now wait for the granted camera/video
+state. This fixes test synchronisation; it does not claim physical iPhone coverage.
+
 - Fix commit: [ee3497610748cea1608363427ae7685030f12477](https://github.com/BrodieWicks/AssetTool/commit/ee3497610748cea1608363427ae7685030f12477).
 - Branch: `codex/cloud-development-setup`; `main` unchanged.
 - [Development deployment](https://vercel.com/brodies-projects-42b5a416/impulse-inspect-dev/52kbDu7M5XE4DpkjThKW1xUNuF5F):
@@ -113,12 +119,16 @@ established application defect. The checks subsequently passed.
 - The deployed first-paid-test flag was already true when readiness was checked,
   despite the older handover saying false. No budget or approval bypass was added.
 
-Verification: 79 automated tests, 16 synthetic desktop/mobile browser tests and
+Local verification: 79 automated tests, 16 synthetic desktop/mobile browser tests and
 12 intercepted authenticated browser tests pass. TypeScript, emitted Node backend
 smoke checks and web export pass. These automated providers are fake and do not
 establish real AI quality. Actual desktop sign-in, cloud evidence, preparation,
 uncertain confirmation and manual export were additionally exercised against the
 development resources.
+
+The first Linux run passed `npm run check` but timed out in those two mobile tests
+(14 of 16 browser cases passed), so its later Auth suite/export were skipped.
+The camera-race correction is recorded separately from the deployed backend fix.
 
 ## Example finding and report
 

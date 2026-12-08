@@ -172,8 +172,8 @@ test("browser camera retains an original and resized copy with reported location
   await page
     .getByRole("button", { name: "◎ Take photograph", exact: true })
     .click();
-  const allow = page.getByRole("button", { name: "Allow camera", exact: true });
-  if (await allow.isVisible()) await allow.click();
+  // Permission is pre-granted above. Its initial async read may briefly render
+  // Allow camera, so wait for the granted state instead of clicking a disappearing control.
   const take = page.getByRole("button", {
     name: "Take photograph",
     exact: true,
