@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+// Vercel transpiles shared source independently of tsconfig.server.json. A .ts
+// runtime specifier can pass a rewritten local build yet fail after deployment.
+assert.doesNotMatch(
+  readFileSync(new URL("../src/domain.ts", import.meta.url), "utf8"),
+  /from\s+["'][^"']+\.ts["']/,
+  "Shared domain runtime imports must survive Vercel transpilation",
+);
 // Exercise emitted Node ES modules, rather than tsx/Vite's extension resolver.
 // Fake credentials intentionally never contact an external service.
 process.env.VERCEL = "1";

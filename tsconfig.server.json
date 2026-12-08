@@ -8,10 +8,9 @@
       "node"
     ],
     "noEmit": false,
-    "allowImportingTsExtensions": true,
+    "allowImportingTsExtensions": false,
     "outDir": ".server-build",
-    "rootDir": ".",
-    "rewriteRelativeImportExtensions": true
+    "rootDir": "."
   },
   "include": [
     "api/**/*.ts",

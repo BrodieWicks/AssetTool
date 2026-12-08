@@ -31,6 +31,8 @@ Development migrations `20261208034430_report_engine` and `20261208035531_snapsh
 
 Fixed during verification: AI drafts leaking into client output, absent metadata approval controls, CSS footer spill/overlap, Metro/Node module resolution mismatch, title font inconsistency, orphan headings and empty optional header text.
 
+The first report deployment exposed a further Vercel runtime import failure despite a successful build. Shared validation schemas were moved into the dependency-free domain module, and a regression check now rejects TypeScript runtime import specifiers there. The replacement deployment must pass live health and unauthenticated processing checks before handover.
+
 Example finding: “Surface corrosion is visible on the padlock shackle. Lock operation was not tested.” Another example explicitly distinguishes the photographed padlock from a separate hinge voice note.
 
 Examples are in `docs/report-examples/`. Photograph: Rusty Padlock, Garretttaggs, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:Rusty_Padlock.jpg . No new AI analysis was used. Client/site/inspector values are explicitly synthetic.
