@@ -227,6 +227,14 @@ export function reviewObservation(
     reviewedAt: new Date().toISOString(),
   };
 }
+export class SuggestionValidationError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 // Preserve the original quote; richer descriptions remain evidence-linked, unverified drafts.
 export function validateSuggestion(
   value: unknown,
@@ -234,7 +242,10 @@ export function validateSuggestion(
 ): Suggestion {
   const suggestion = suggestionSchema.parse(value);
   if (suggestion.sourceQuote !== observation.text)
-    throw new Error("AI altered or invented inspector evidence.");
+    throw new SuggestionValidationError(
+      "source_quote_changed",
+      "AI altered or invented inspector evidence.",
+    );
   const ids = observation.evidence
     .filter((e) => e.kind === "photo")
     .map((e) => e.id)
@@ -244,17 +255,26 @@ export function validateSuggestion(
       suggestion.evidenceChecks.map((e) => e.evidenceId).sort(),
     ) !== JSON.stringify(ids)
   )
-    throw new Error("Invalid evidence references.");
+    throw new SuggestionValidationError(
+      "photo_evidence_mismatch",
+      "Invalid evidence references.",
+    );
   const refs = new Set(observation.evidence.map((e) => e.id));
   if (suggestion.supportingEvidenceIds?.some((id) => !refs.has(id)))
-    throw new Error("Invalid supporting evidence references.");
+    throw new SuggestionValidationError(
+      "supporting_evidence_mismatch",
+      "Invalid supporting evidence references.",
+    );
   if (
     !observation.text.trim() &&
     !observation.transcript.trim() &&
     !refs.size &&
     suggestion.professionalDescription?.trim()
   )
-    throw new Error("Unsupported finding without evidence.");
+    throw new SuggestionValidationError(
+      "unsupported_finding",
+      "Unsupported finding without evidence.",
+    );
   const generated = [
     suggestion.professionalDescription,
     suggestion.executiveSummary,
@@ -273,13 +293,17 @@ export function validateSuggestion(
   if (
     measurements.some((m) => !supplied.toLowerCase().includes(m.toLowerCase()))
   )
-    throw new Error("AI introduced an unsupported measurement.");
+    throw new SuggestionValidationError(
+      "unsupported_measurement",
+      "AI introduced an unsupported measurement.",
+    );
   if (
     /\b(?:is compliant|is noncompliant|non-compliant|tenant is liable|tenant is responsible|condition rating\s*[:=]?\s*\d|(?:minor|major|severe) defect)\b/i.test(
       generated,
     )
   )
-    throw new Error(
+    throw new SuggestionValidationError(
+      "restricted_conclusion",
       "AI introduced a restricted engineering or liability conclusion.",
     );
   return suggestion;

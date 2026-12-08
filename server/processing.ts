@@ -4,6 +4,7 @@ import {
   emptyUsage,
   UsageSchema,
   validateSuggestion,
+  SuggestionValidationError,
   type Inspection,
   type Observation,
   type Usage,
@@ -66,7 +67,7 @@ export function processingPlan(
     audio: settings.audioUsdPerMinute,
     maxOutput: settings.maxOutputTokens,
     schema: 2,
-    prompt: 2,
+    prompt: 3,
   };
 
   const audio = evidence.audio.map((a) => {
@@ -175,6 +176,17 @@ export class Processor {
       const uncertain = error instanceof ProviderFailure && error.uncertain;
       const diagnostic =
         error instanceof ProviderFailure ? error.diagnostic : undefined;
+      const validationCode =
+        error instanceof SuggestionValidationError
+          ? error.code
+          : error instanceof z.ZodError
+            ? "invalid_suggestion_schema"
+            : null;
+      if (validationCode)
+        console.warn(
+          "[Impulse Inspect validation]",
+          JSON.stringify({ code: validationCode }),
+        );
       await this.store.settle(
         key,
         uncertain ? "uncertain" : "failed",
@@ -182,7 +194,7 @@ export class Processor {
         usage,
         uncertain
           ? `Provider outcome unknown; reconcile before any retry.${diagnostic ? ` HTTP ${diagnostic.status}; ${diagnostic.code}; request ${diagnostic.requestId || "unavailable"}.` : ""}`
-          : "Processing failed; no automatic retry.",
+          : `Processing failed; no automatic retry.${validationCode ? ` Validation: ${validationCode}.` : ""}`,
       );
       throw new ProcessingError(
         uncertain ? "uncertain" : "processing_failed",

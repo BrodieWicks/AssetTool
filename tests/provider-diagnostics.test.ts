@@ -5,8 +5,112 @@ import { defaultSettings } from "../server/config";
 import { createApp } from "../server/app";
 import { SqliteStore } from "../server/store";
 import { Processor } from "../server/processing";
-import { newInspection, newObservation } from "../src/domain";
+import {
+  emptyUsage,
+  mockSuggestion,
+  newInspection,
+  newObservation,
+} from "../src/domain";
 import { developmentPolicy } from "../server/policy";
+
+it("records a safe mixed-evidence validation code and retains transcription on explicit regeneration", async () => {
+  const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const store = new SqliteStore(":memory:", settings);
+  const i = newInspection(randomUUID());
+  i.status = "finished";
+  const o = newObservation(randomUUID());
+  o.text = "original rough note";
+  const photo = randomUUID(),
+    audio = randomUUID();
+  for (const [id, kind] of [
+    [photo, "photo"],
+    [audio, "audio"],
+  ] as const) {
+    o.evidence.push({
+      id,
+      kind,
+      originalUri: "",
+      aiUri: null,
+      capturedAt: new Date().toISOString(),
+      location: null,
+      durationSeconds: kind === "audio" ? 1 : 0,
+      mimeType: kind === "audio" ? "audio/mp4" : "image/jpeg",
+      originalPath: null,
+      aiPath: null,
+      sha256: "fixture",
+      width: 0,
+      height: 0,
+      synthetic: false,
+    });
+  }
+  i.observations = [o];
+  const valid = mockSuggestion(o);
+  const analyse = vi
+    .fn()
+    .mockResolvedValueOnce({
+      value: {
+        ...valid,
+        evidenceChecks: [{ evidenceId: audio, visibility: "clear" }],
+      },
+      usage: { ...emptyUsage(), estimatedUsd: 0.0001 },
+    })
+    .mockResolvedValue({
+      value: valid,
+      usage: { ...emptyUsage(), estimatedUsd: 0.0001 },
+    });
+  const transcribe = vi
+    .fn()
+    .mockResolvedValue({
+      value: { text: "unverified spoken note" },
+      usage: { ...emptyUsage(), audioSeconds: 1, estimatedUsd: 0.0003 },
+    });
+  const processor = new Processor(store, () => ({
+    name: "fixture",
+    analyse,
+    transcribe,
+  }));
+  const evidence = {
+    photos: [{ id: photo, dataUrl: "fixture" }],
+    audio: [
+      {
+        id: audio,
+        bytes: new Uint8Array([1]),
+        mimeType: "audio/mp4",
+        seconds: 1,
+      },
+    ],
+  };
+  try {
+    await expect(processor.observation(i, o, evidence)).rejects.toThrow(
+      "Processing failed",
+    );
+    const jobs = await store.usage(i.organisationId);
+    expect(jobs.find((j) => j.state === "failed")?.error).toContain(
+      "Validation: photo_evidence_mismatch",
+    );
+    expect(jobs.reduce((sum, j) => sum + j.usage.estimatedUsd, 0)).toBeCloseTo(
+      0.0004,
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(
+      /original rough note|unverified spoken note/,
+    );
+    o.generation++;
+    expect((await processor.observation(i, o, evidence)).suggestion).toEqual(
+      valid,
+    );
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(analyse).toHaveBeenCalledTimes(2);
+    expect(
+      (await store.usage(i.organisationId)).reduce(
+        (sum, j) => sum + j.usage.estimatedUsd,
+        0,
+      ),
+    ).toBeCloseTo(0.0005);
+  } finally {
+    store.db.close();
+    log.mockRestore();
+  }
+});
 
 const settings = {
   ...defaultSettings,

@@ -14,6 +14,7 @@ import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
 import { inspectionSchema, newInspection, newObservation } from "../src/domain";
 import { supabaseTransport } from "../src/sync";
+import { guardLiveSubmission } from "./live-ai-budget";
 
 // Opt-in, real-money development verifier. Never run from the normal test suite.
 // Credentials and the durable submission journal stay in ignored server-data.
@@ -98,25 +99,50 @@ const [action, target = "text"] = process.argv.slice(2);
 // Cross-process guard: never run two paid submissions against a stale journal.
 // A crash leaves the lock in place for deliberate ledger review.
 const dispatchLock =
-  action === "process" || action === "cached"
+  action === "process" || action === "cached" || action === "new-fixture"
     ? openSync(file("dispatch.lock"), "wx")
     : null;
 try {
-  if (action === "setup") {
-    assert(
-      !existsSync(file("inspection.json")),
-      "Fixture already exists; never replace a test with billing history.",
-    );
-    assert.equal((await usage()).jobs.length, 0);
+  if (action === "setup" || action === "new-fixture") {
+    const journal =
+      action === "setup"
+        ? { submissions: [], checks: [] }
+        : read("journal.json");
+    if (action === "setup") {
+      assert(!existsSync(file("inspection.json")), "Fixture already exists.");
+      assert.equal((await usage()).jobs.length, 0);
+    } else {
+      // Deliberate independent fixture after a verified credential change. Preserve
+      // every old inspection/job and its reservation; never retry its request.
+      const check = read("provider-check.json");
+      assert(
+        check.status === 200 &&
+          check.value.models.every((m: any) => m.available),
+      );
+      const old = read("inspection.json");
+      write(`inspection-${old.document.id}.json`, old);
+      for (const entry of journal.submissions)
+        entry.inspectionId ??= old.document.id;
+      journal.checks.push(
+        `Preserved ${old.document.id}; independent fixture after credential replacement`,
+      );
+      write("journal.json", journal);
+      assert(totals((await usage()).jobs).liabilityUsd < 1);
+    }
     const i = newInspection(randomUUID(), config.organisationId);
-    i.site = "Live AI acceptance fixture 2026-12-08";
+    i.site =
+      action === "setup"
+        ? "Live AI acceptance fixture 2026-12-08"
+        : "Live AI acceptance — replacement key 2026-12-08";
     i.customer = "Dedicated non-sensitive test";
     i.description =
       "Public reference photo: Rusty Padlock.jpg by Garretttaggs, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:Rusty_Padlock.jpg . Audio is locally synthesised test speech, not a field recording. Photo originals retained; AI derivatives resize and strip metadata.";
     const definitions = [
       [
         "text",
-        "door hinge paint flaking, didnt check it moves. need closer look",
+        action === "setup"
+          ? "door hinge paint flaking, didnt check it moves. need closer look"
+          : "shelf finish scuffed on front edge. didnt load test. get inspector to check finish",
         false,
         false,
       ],
@@ -183,8 +209,9 @@ try {
     revision = await transport.save(i, revision);
     write("inspection.json", { document: i, revision });
     write("journal.json", {
-      submissions: [],
+      ...journal,
       checks: [
+        ...journal.checks,
         "JWT sign-in",
         "authenticated inspection create",
         "private photo/audio upload",
@@ -215,7 +242,28 @@ try {
     };
     const journal = read("journal.json");
     const before = await usage();
-    if (action === "provider-check") {
+    if (action === "regenerate") {
+      const own = before.jobs.filter((j: any) => j.inspectionId === i.id);
+      assert(
+        !own.some((j: any) => ["running", "uncertain"].includes(j.state)),
+        "Never regenerate an uncertain request.",
+      );
+      assert(
+        own.some((j: any) => j.state === "failed"),
+        "Only explicitly regenerate a known failed result.",
+      );
+      o.generation++;
+      const revision = await transport.save(i, remote.revision);
+      write("inspection.json", { document: i, revision });
+      console.log(
+        JSON.stringify({
+          inspectionId: i.id,
+          target,
+          generation: o.generation,
+          paidRequests: 0,
+        }),
+      );
+    } else if (action === "provider-check") {
       const result = await api(
         `/admin/${config.organisationId}/provider-check`,
         {},
@@ -261,21 +309,12 @@ try {
         assert.equal((await usage()).jobs.length, before.jobs.length);
         console.log(JSON.stringify(quote));
       } else {
-        assert(
-          journal.submissions.length < 20,
-          "20-submission assignment limit reached.",
-        );
-        assert(
-          !journal.submissions.some(
-            (s: any) => s.state === "pending" || s.state === "unknown",
-          ),
-          "Uncertain submission requires reconciliation, never retry.",
-        );
         const t = totals(before.jobs);
-        assert(
-          t.outstandingUsd === 0 &&
-            t.liabilityUsd + quote.value.estimatedUsd <= 1,
-          "Assignment spend/reservation limit.",
+        guardLiveSubmission(
+          journal.submissions,
+          i.id,
+          t.liabilityUsd,
+          quote.value.estimatedUsd,
         );
         assert(
           quote.value.estimatedUsd <= quote.value.inspectionRemainingUsd &&
@@ -288,6 +327,7 @@ try {
         if (action === "cached") assert.equal(quote.value.newOperations, 0);
         const entry = {
           number: journal.submissions.length + 1,
+          inspectionId: i.id,
           target,
           state: "pending",
           maximumUsd: quote.value.estimatedUsd,
@@ -304,8 +344,10 @@ try {
           write(`result-${target}-${entry.number}.json`, result);
           const after = await usage();
           write("usage.json", after);
-          entry.state = after.jobs.some((j: any) =>
-            ["running", "uncertain"].includes(j.state),
+          entry.state = after.jobs.some(
+            (j: any) =>
+              j.inspectionId === i.id &&
+              ["running", "uncertain"].includes(j.state),
           )
             ? "unknown"
             : "completed";
