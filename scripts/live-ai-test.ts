@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { parseBuffer } from "music-metadata";
@@ -88,6 +95,12 @@ const transport = supabaseTransport(
   async (b) => hash(b),
 );
 const [action, target = "text"] = process.argv.slice(2);
+// Cross-process guard: never run two paid submissions against a stale journal.
+// A crash leaves the lock in place for deliberate ledger review.
+const dispatchLock =
+  action === "process" || action === "cached"
+    ? openSync(file("dispatch.lock"), "wx")
+    : null;
 try {
   if (action === "setup") {
     assert(
@@ -334,5 +347,9 @@ try {
     }
   }
 } finally {
+  if (dispatchLock !== null) {
+    closeSync(dispatchLock);
+    unlinkSync(file("dispatch.lock"));
+  }
   await client.auth.signOut({ scope: "local" });
 }
