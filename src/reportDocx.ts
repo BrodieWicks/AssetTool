@@ -1,3 +1,13 @@
+import { reportDocx as legacyDocx } from "./reportDocxLegacy";
+import {
+  imageOptions,
+  photoRows,
+  reportMargins,
+  ink,
+  dimensions,
+  fit,
+  type ImageKey,
+} from "./reportLayout";
 import {
   Document,
   Packer,
@@ -13,12 +23,14 @@ import {
   PageNumber,
   ImageRun,
   AlignmentType,
+  BorderStyle,
 } from "docx";
 import type { ReportDocument } from "./reportModel";
 export async function reportDocx(
   r: ReportDocument,
   images: Record<string, Uint8Array> = {},
 ): Promise<Uint8Array> {
+  if (r.templateVersion === "impulse-master/1") return legacyDocx(r, images);
   const b = r.branding,
     primary = b.primary.slice(1),
     secondary = b.secondary.slice(1);
@@ -37,11 +49,20 @@ export async function reportDocx(
   const h = (text: string) => p(text, HeadingLevel.HEADING_1);
   const table = (rows: string[][], head = false) =>
     new Table({
+      borders: {
+        top: { style: BorderStyle.NONE },
+        bottom: { style: BorderStyle.NONE },
+        left: { style: BorderStyle.NONE },
+        right: { style: BorderStyle.NONE },
+        insideHorizontal: { style: BorderStyle.NONE },
+        insideVertical: { style: BorderStyle.NONE },
+      },
       width: { size: 100, type: WidthType.PERCENTAGE },
       rows: rows.map(
         (row, n) =>
           new TableRow({
             tableHeader: head && n === 0,
+            cantSplit: true,
             children: row.map(
               (text) =>
                 new TableCell({
@@ -51,7 +72,10 @@ export async function reportDocx(
                       children: [
                         new TextRun({
                           text,
-                          color: head && n === 0 ? "FFFFFF" : undefined,
+                          color:
+                            head && n === 0
+                              ? ink(b.primary).slice(1)
+                              : undefined,
                           bold: head && n === 0,
                         }),
                       ],
@@ -71,52 +95,7 @@ export async function reportDocx(
       data: Uint8Array.from(binary, (c) => c.charCodeAt(0)),
     };
   };
-  const brandingImage = (s: string, width: number, height: number) => {
-    const im = decode(s);
-    if (im) {
-      const bytes = im.data;
-      let w = width,
-        h = height;
-      if (im.type === "png" && bytes.length >= 24) {
-        const v = new DataView(
-          bytes.buffer,
-          bytes.byteOffset,
-          bytes.byteLength,
-        );
-        w = v.getUint32(16);
-        h = v.getUint32(20);
-      } else if (im.type === "jpg") {
-        for (let pos = 2; pos + 9 < bytes.length;) {
-          if (bytes[pos] !== 255) break;
-          const marker = bytes[pos + 1]!,
-            len = (bytes[pos + 2]! << 8) + bytes[pos + 3]!;
-          if ([192, 193, 194].includes(marker)) {
-            h = (bytes[pos + 5]! << 8) + bytes[pos + 6]!;
-            w = (bytes[pos + 7]! << 8) + bytes[pos + 8]!;
-            break;
-          }
-          if (len < 2) break;
-          pos += len + 2;
-        }
-      }
-      if (w > 0 && h > 0) {
-        const scale = Math.min(width / w, height / h, 1);
-        width = Math.round(w * scale);
-        height = Math.round(h * scale);
-      }
-    }
-    return im
-      ? [
-          new Paragraph({
-            children: [
-              new ImageRun({ ...im, transformation: { width, height } }),
-            ],
-          }),
-        ]
-      : [];
-  };
   const children: (Paragraph | Table)[] = [
-    ...brandingImage(b.headerImage, 640, 110),
     p("FIELD INSPECTION / REPORT"),
     p(r.title, HeadingLevel.TITLE),
     p(r.site),
@@ -141,14 +120,13 @@ export async function reportDocx(
     ),
     table(
       [
-        ["Ref.", "Area / asset", "Verified finding", "Reviewed action"],
+        ["Ref.", "Area / asset", "Finding at a glance"],
         ...r.findings.map((f) => [
           f.reference,
           [f.location, f.asset].filter(Boolean).join(" / "),
           f.description.length > 180
             ? f.description.slice(0, 180) + "…"
             : f.description,
-          f.actions.length > 120 ? f.actions.slice(0, 120) + "…" : f.actions,
         ]),
       ],
       true,
@@ -157,53 +135,180 @@ export async function reportDocx(
   for (const group of new Set(r.findings.map((f) => f.group))) {
     children.push(h(group));
     for (const f of r.findings.filter((f) => f.group === group)) {
+      const bar = new Table({
+        borders: {
+          top: { style: BorderStyle.NONE },
+          bottom: { style: BorderStyle.NONE },
+          left: { style: BorderStyle.NONE },
+          right: { style: BorderStyle.NONE },
+          insideHorizontal: { style: BorderStyle.NONE },
+          insideVertical: { style: BorderStyle.NONE },
+        },
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({
+            cantSplit: true,
+            children: [
+              new TableCell({
+                width: { size: 15, type: WidthType.PERCENTAGE },
+                shading: { fill: secondary },
+                margins: { top: 130, bottom: 130, left: 130, right: 130 },
+                children: [
+                  new Paragraph({
+                    keepNext: true,
+                    children: [
+                      new TextRun({
+                        text: f.reference,
+                        bold: true,
+                        size: 26,
+                        color: ink(b.secondary).slice(1),
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              new TableCell({
+                width: { size: 85, type: WidthType.PERCENTAGE },
+                shading: { fill: primary },
+                margins: { top: 130, bottom: 130, left: 150, right: 150 },
+                children: [
+                  new Paragraph({
+                    keepNext: true,
+                    children: [
+                      new TextRun({
+                        text: f.asset || "Reviewed finding",
+                        bold: true,
+                        size: 26,
+                        color: ink(b.primary).slice(1),
+                      }),
+                    ],
+                  }),
+                  new Paragraph({
+                    keepNext: true,
+                    children: [
+                      new TextRun({
+                        text: [f.location, f.category]
+                          .filter(Boolean)
+                          .join(" / "),
+                        size: 19,
+                        color: ink(b.primary).slice(1),
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      });
       children.push(
-        p(
-          `${f.reference} | ${f.location || f.asset || "Finding"}`,
-          HeadingLevel.HEADING_2,
-        ),
-        p(
-          "VERIFIED BY INSPECTOR" +
-            (f.category ? " · " + f.category : "") +
-            (f.asset ? " · " + f.asset : ""),
-        ),
-        p(f.description),
+        new Paragraph({ spacing: { after: 80 }, keepNext: true }),
+        bar,
       );
-      if (f.actions)
+      // Bounded paragraphs keep a reference visible on long continuations.
+      const chunks = f.description.match(
+        /[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/g,
+      ) || [f.description];
+      chunks.forEach((chunk, n) => {
         children.push(
-          p("Recommended action · reviewed", HeadingLevel.HEADING_2),
-          p(f.actions),
+          new Paragraph({
+            keepNext: true,
+            children: [
+              new TextRun({
+                text:
+                  f.reference + (n ? " / continued" : " / VERIFIED FINDING"),
+                bold: true,
+                size: 18,
+              }),
+            ],
+          }),
+          p(chunk.trim()),
         );
-      if (f.limitations)
-        children.push(
-          p("Finding-specific limitations", HeadingLevel.HEADING_2),
-          p(f.limitations),
-        );
-      for (const photo of f.photos) {
-        const data = images[photo.id];
-        if (data) {
-          const scale = Math.min(
-            640 / (photo.width || 640),
-            270 / (photo.height || 320),
-            1,
-          );
+      });
+      for (const [label, text] of [
+        ["Reviewed action", f.actions],
+        ["Limitations", f.limitations],
+      ])
+        if (text)
           children.push(
-            new Paragraph({
-              keepNext: true,
-              children: [
-                new ImageRun({
-                  type: "jpg",
-                  data,
-                  transformation: {
-                    width: Math.round((photo.width || 640) * scale),
-                    height: Math.round((photo.height || 320) * scale),
-                  },
+            new Table({
+              borders: {
+                top: { style: BorderStyle.NONE },
+                bottom: { style: BorderStyle.NONE },
+                left: { style: BorderStyle.NONE },
+                right: { style: BorderStyle.NONE },
+                insideHorizontal: { style: BorderStyle.NONE },
+                insideVertical: { style: BorderStyle.NONE },
+              },
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({
+                      shading: {
+                        fill: label === "Limitations" ? "F2F3F5" : "EAF1F0",
+                      },
+                      margins: { top: 100, bottom: 100, left: 140, right: 140 },
+                      children: [
+                        p(f.reference + " / " + label, undefined, true),
+                        p(text),
+                      ],
+                    }),
+                  ],
                 }),
               ],
             }),
           );
-        } else children.push(p("Photograph unavailable in this export."));
-        children.push(p(`${f.reference} · ${photo.caption}`));
+      const photos = f.photos.filter((ph) => images[ph.id]);
+      const columns = b.photoColumns || 2;
+      for (const row of photoRows(photos, columns)) {
+        const fullWidth = columns === 1 || row[0]?.large;
+        children.push(
+          new Table({
+            borders: {
+              top: { style: BorderStyle.NONE },
+              bottom: { style: BorderStyle.NONE },
+              left: { style: BorderStyle.NONE },
+              right: { style: BorderStyle.NONE },
+              insideHorizontal: { style: BorderStyle.NONE },
+              insideVertical: { style: BorderStyle.NONE },
+            },
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                cantSplit: true,
+                children: row.map(
+                  (ph) =>
+                    new TableCell({
+                      width: {
+                        size: 100 / row.length,
+                        type: WidthType.PERCENTAGE,
+                      },
+                      margins: { top: 100, bottom: 100, left: 70, right: 70 },
+                      children: [
+                        new Paragraph({
+                          keepNext: true,
+                          children: [
+                            new ImageRun({
+                              type: images[ph.id]![0] === 137 ? "png" : "jpg",
+                              data: images[ph.id]!,
+                              transformation: fit(
+                                ph.width || 640,
+                                ph.height || 480,
+                                fullWidth ? 620 : 300,
+                                fullWidth ? 360 : 220,
+                              ),
+                            }),
+                          ],
+                        }),
+                        p(f.reference + " / " + ph.caption),
+                      ],
+                    }),
+                ),
+              }),
+            ],
+          }),
+        );
       }
     }
   }
@@ -219,6 +324,65 @@ export async function reportDocx(
     ),
     p(b.disclaimers),
   );
+  const brandImage = (key: ImageKey) => {
+    const value = b[key];
+    if (!value) return [];
+    const opt = imageOptions(b, key);
+    const image = decode(value);
+    if (!image) return [];
+    const { width, height } = dimensions(image.data);
+    return [
+      new Paragraph({
+        alignment:
+          opt.alignment === "right"
+            ? AlignmentType.RIGHT
+            : opt.alignment === "center"
+              ? AlignmentType.CENTER
+              : AlignmentType.LEFT,
+        children: [
+          new ImageRun({
+            ...image,
+            transformation: fit(width, height, opt.width, opt.height),
+          }),
+        ],
+      }),
+    ];
+  };
+  const header = (first: boolean) =>
+    new Header({
+      children: [
+        ...(["logo", "headerImage"] as const).flatMap((key) =>
+          first || imageOptions(b, key).repeat ? brandImage(key) : [],
+        ),
+        ...(b.showCompanyDetails === false
+          ? []
+          : [p([b.companyName, b.contact, b.abn].filter(Boolean).join(" / "))]),
+      ],
+    });
+  const footer = (first: boolean) =>
+    new Footer({
+      children: [
+        ...(first || imageOptions(b, "footerImage").repeat
+          ? brandImage("footerImage")
+          : []),
+        ...(b.showFooterText === false || !b.footer ? [] : [p(b.footer)]),
+        new Paragraph({
+          alignment: AlignmentType.RIGHT,
+          children: [
+            new TextRun(r.reference + " / Revision " + r.revision),
+            ...(b.pageNumbers === false
+              ? []
+              : [
+                  new TextRun(" / Page "),
+                  new TextRun({ children: [PageNumber.CURRENT] }),
+                  new TextRun(" of "),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES] }),
+                ]),
+          ],
+        }),
+      ],
+    });
+  const margins = reportMargins(b);
   return new Uint8Array(
     await Packer.toArrayBuffer(
       new Document({
@@ -233,7 +397,7 @@ export async function reportDocx(
             title: {
               run: {
                 font: b.headingFont,
-                color: primary,
+                color: ink(b.primary) === "#111111" ? "263C3B" : primary,
                 size: 52,
                 bold: true,
               },
@@ -241,7 +405,7 @@ export async function reportDocx(
             heading1: {
               run: {
                 font: b.headingFont,
-                color: primary,
+                color: ink(b.primary) === "#111111" ? "263C3B" : primary,
                 size: 32,
                 bold: true,
               },
@@ -253,7 +417,7 @@ export async function reportDocx(
             heading2: {
               run: {
                 font: b.headingFont,
-                color: secondary,
+                color: ink(b.secondary) === "#111111" ? "263C3B" : secondary,
                 size: 25,
                 bold: true,
               },
@@ -264,46 +428,21 @@ export async function reportDocx(
         sections: [
           {
             properties: {
+              titlePage: true,
               page: {
                 size: { width: 11906, height: 16838 },
-                margin: { top: 1531, bottom: 1304, left: 1077, right: 1077 },
+                margin: {
+                  top: Math.ceil(margins.top * 20),
+                  bottom: Math.ceil(margins.bottom * 20),
+                  left: 1077,
+                  right: 1077,
+                  header: 240,
+                  footer: 240,
+                },
               },
             },
-            headers: {
-              default: new Header({
-                children: [
-                  ...brandingImage(b.logo, 120, 50),
-                  p(b.companyName),
-                  ...([b.contact, b.abn].some(Boolean)
-                    ? [
-                        p(
-                          [b.contact, b.abn ? "ABN " + b.abn : ""]
-                            .filter(Boolean)
-                            .join(" / "),
-                        ),
-                      ]
-                    : []),
-                ],
-              }),
-            },
-            footers: {
-              default: new Footer({
-                children: [
-                  new Paragraph({
-                    alignment: AlignmentType.RIGHT,
-                    children: [
-                      new TextRun(
-                        `${b.companyName} | ${r.reference} · Revision ${r.revision} · Page `,
-                      ),
-                      new TextRun({ children: [PageNumber.CURRENT] }),
-                      new TextRun(" of "),
-                      new TextRun({ children: [PageNumber.TOTAL_PAGES] }),
-                    ],
-                  }),
-                  p(b.footer),
-                ],
-              }),
-            },
+            headers: { default: header(false), first: header(true) },
+            footers: { default: footer(false), first: footer(true) },
             children,
           },
         ],

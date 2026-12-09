@@ -2133,25 +2133,48 @@ function Workspace() {
                   {o.evidence
                     .filter((e) => e.kind === "photo")
                     .map((e, n) => (
-                      <Field
-                        key={e.id}
-                        label={"Photograph " + (n + 1) + " caption"}
-                        value={o.reportContent?.captions[e.id] || ""}
-                        editable={editor && !busy}
-                        onChangeText={(value) =>
-                          updateObservation(o.id, {
-                            reportContent: {
-                              ...(o.reportContent || blankFinding),
-                              captions: {
-                                ...(o.reportContent?.captions || {}),
-                                [e.id]: value,
+                      <View key={e.id}>
+                        <Field
+                          label={"Photograph " + (n + 1) + " caption"}
+                          value={o.reportContent?.captions[e.id] || ""}
+                          editable={editor && !busy}
+                          onChangeText={(value) =>
+                            updateObservation(o.id, {
+                              reportContent: {
+                                ...(o.reportContent || blankFinding),
+                                captions: {
+                                  ...(o.reportContent?.captions || {}),
+                                  [e.id]: value,
+                                },
                               },
-                            },
-                            review: "pending",
-                            reviewedAt: null,
-                          })
-                        }
-                      />
+                              review: "pending",
+                              reviewedAt: null,
+                            })
+                          }
+                        />
+                        <Button
+                          title={
+                            o.reportContent?.largePhotos?.includes(e.id)
+                              ? "Use standard size for photograph " + (n + 1)
+                              : "Show photograph " + (n + 1) + " at full width"
+                          }
+                          secondary
+                          disabled={!editor || busy}
+                          onPress={() => {
+                            const reportContent =
+                              o.reportContent || blankFinding;
+                            const selected = reportContent.largePhotos || [];
+                            updateObservation(o.id, {
+                              reportContent: {
+                                ...reportContent,
+                                largePhotos: selected.includes(e.id)
+                                  ? selected.filter((id) => id !== e.id)
+                                  : [...selected, e.id],
+                              },
+                            });
+                          }}
+                        />
+                      </View>
                     ))}
                   <View style={styles.row}>
                     <Button
@@ -2231,7 +2254,11 @@ function Workspace() {
             </>
           )}
           {page === "branding" && admin && (
-            <ReportBranding organisationId={org} onError={setMessage} />
+            <ReportBranding
+              key={org}
+              organisationId={org}
+              onError={setMessage}
+            />
           )}
           {page === "admin" && admin && (
             <>

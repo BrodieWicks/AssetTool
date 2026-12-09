@@ -1,5 +1,13 @@
 # Report engine handover — 8 December 2026
 
+## Report layout v2 — 9 December 2026
+
+New reports use the redesigned finding bars, shaded action and limitation panels, and compact photo rows. In Report review, mark a photograph for full width when it needs more detail. Long finding text retains its reference at continuation blocks. Word and browser PDF both repeat overview headers across page breaks. The two formats paginate independently.
+
+Administrators can upload, align, size, crop, restore or remove the logo, header and footer independently. Each image can repeat or appear only on page one. Branding images retain their aspect ratio and stay in the private organisation bucket. Crops are stored alongside immutable originals. Drafts and new issued revisions refer to those immutable files. Issued v1 revisions still use their original layout.
+
+Migration `20261208052511_report_layout_v2.sql` applies the new template version to newly issued revisions. The supplied test PNG was uploaded in the dedicated test organisation, where byte-for-byte retrieval, crop and restore, anonymous read denial, foreign organisation write denial, and snapshotting both image references were verified. Revised examples are generated in `server-data/report-engine/examples` with `npx tsx scripts/report-examples.ts`; pass the logo path as the first argument, or use the private-storage verification script to populate its default PNG fixture. Original source records and paid AI processing are unaffected by formatting.
+
 The report engine uses deterministic approved content, without provider calls. Original evidence and unverified AI drafts remain separate from client reports. The attached master template informed the A4 layout, green palette, metadata, overview table, detailed findings and review sections.
 
 ## Architecture

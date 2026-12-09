@@ -9,6 +9,7 @@ import {
 export type ReportPhoto = {
   id: string;
   caption: string;
+  large?: boolean;
   width: number;
   height: number;
 };
@@ -55,7 +56,8 @@ export function buildReport(i: Inspection): ReportDocument {
     i.status === "approved" &&
     !i.observations.some((o) => o.review === "pending");
   return {
-    templateVersion,
+    templateVersion:
+      d.renderVersion === "1" ? "impulse-master/1" : templateVersion,
     branding: b,
     reference: d.reference,
     revision: d.revision,
@@ -98,6 +100,7 @@ export function buildReport(i: Inspection): ReportDocument {
               caption: c.captions[e.id] || `Photograph ${k + 1}`,
               width: e.width,
               height: e.height,
+              large: c.largePhotos?.includes(e.id),
             })),
         };
       }),

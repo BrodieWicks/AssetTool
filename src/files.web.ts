@@ -1,3 +1,4 @@
+import { hydrateReportInspection } from "./brandingMedia";
 import { reportDocx } from "./reportDocx";
 import { buildReport } from "./reportModel";
 import { digest, CryptoDigestAlgorithm } from "expo-crypto";
@@ -64,21 +65,27 @@ export async function resizePhoto(
 export async function exportReport(i: Inspection) {
   const windowRef = window.open("", "_blank");
   if (!windowRef) throw new Error("Allow pop-ups to print or save the PDF.");
-  const images = Object.fromEntries(
-    i.observations
-      .flatMap((o) => o.evidence)
-      .filter((e) => e.kind === "photo" && (e.aiUri || e.originalUri))
-      .map((e) => [e.id, e.aiUri || e.originalUri]),
-  );
-  windowRef.document.write(reportHtml(i, images));
-  windowRef.document.close();
-  await Promise.all(
-    Array.from(windowRef.document.images).map((image) =>
-      image.decode().catch(() => {}),
-    ),
-  );
-  windowRef.focus();
-  windowRef.print();
+  try {
+    i = await hydrateReportInspection(i);
+    const images = Object.fromEntries(
+      i.observations
+        .flatMap((o) => o.evidence)
+        .filter((e) => e.kind === "photo" && (e.aiUri || e.originalUri))
+        .map((e) => [e.id, e.aiUri || e.originalUri]),
+    );
+    windowRef.document.write(reportHtml(i, images));
+    windowRef.document.close();
+    await Promise.all(
+      Array.from(windowRef.document.images).map((image) =>
+        image.decode().catch(() => {}),
+      ),
+    );
+    windowRef.focus();
+    windowRef.print();
+  } catch (error) {
+    windowRef.close();
+    throw error;
+  }
 }
 
 export const resolveFileUri = (uri: string) => uri;
@@ -94,6 +101,7 @@ export async function validatePhoto(uri: string) {
 export async function removeStagedFile(_uri: string) {}
 
 export async function exportWord(i: Inspection) {
+  i = await hydrateReportInspection(i);
   const photos: Record<string, Uint8Array> = {};
   for (const e of i.observations.flatMap((o) => o.evidence))
     if (e.kind === "photo") {

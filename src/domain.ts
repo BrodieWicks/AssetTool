@@ -13,11 +13,31 @@ export const brandingSchema = z
     disclaimers: z.string().max(6000),
     logo: z.string().max(6000000),
     headerImage: z.string().max(6000000),
+    footerImage: z.string().max(6000000).optional(),
+    imageSettings: z
+      .record(
+        z.enum(["logo", "headerImage", "footerImage"]),
+        z
+          .object({
+            alignment: z.enum(["left", "center", "right"]),
+            width: z.number().min(40).max(640),
+            height: z.number().min(20).max(120),
+            repeat: z.boolean(),
+            original: z.string().max(1000).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    photoColumns: z.union([z.literal(1), z.literal(2)]).optional(),
+    showCompanyDetails: z.boolean().optional(),
+    showFooterText: z.boolean().optional(),
+    pageNumbers: z.boolean().optional(),
     version: z.number().int().positive(),
   })
   .strict();
 export const reportDetailsSchema = z
   .object({
+    renderVersion: z.enum(["1", "2"]).optional(),
     reference: z.string().max(150),
     inspector: z.string().max(200),
     inspectionDate: z.string().max(50),
@@ -35,6 +55,7 @@ export const findingContentSchema = z
     category: z.string().max(200),
     actions: z.string().max(6000),
     limitations: z.string().max(6000),
+    largePhotos: z.array(z.uuid()).max(20).optional(),
     captions: z.record(z.string(), z.string().max(1000)),
   })
   .strict();

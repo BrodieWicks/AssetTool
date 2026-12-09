@@ -18,6 +18,7 @@ type Issued = {
   revision: number;
   source: Inspection;
   branding: unknown;
+  template_version: string;
   issued_at: string;
 };
 export default function ReportControls({
@@ -43,7 +44,7 @@ export default function ReportControls({
     if (!supabase) return;
     const { data, error } = await supabase
       .from("issued_reports")
-      .select("id,revision,source,branding,issued_at")
+      .select("id,revision,source,branding,issued_at,template_version")
       .eq("inspection_id", inspection.id)
       .order("revision", { ascending: false });
     if (error) throw error;
@@ -111,9 +112,8 @@ export default function ReportControls({
         disabled={!editable || busy}
         onPress={() =>
           void run(async () => {
-            const branding = await hydrateBranding(
-              await loadBranding(inspection.organisationId),
-            );
+            const branding = await loadBranding(inspection.organisationId);
+            await hydrateBranding(branding, inspection.organisationId);
             onChange({
               reportDetails: { ...d, branding, reviewedAt: null },
               status: "review",
@@ -213,13 +213,20 @@ export default function ReportControls({
               disabled={busy}
               onPress={() =>
                 void run(async () => {
-                  const branding = await hydrateBranding(item.branding);
-                  const source = structuredClone({
+                  const branding = await hydrateBranding(
+                    item.branding,
+                    inspection.organisationId,
+                  );
+                  const source: Inspection = structuredClone({
                     ...item.source,
                     reportDetails: {
                       ...(item.source.reportDetails || blankDetails),
                       branding,
                       revision: item.revision,
+                      renderVersion:
+                        item.template_version === "impulse-master/1"
+                          ? "1"
+                          : "2",
                     },
                   });
                   for (const ev of source.observations.flatMap(

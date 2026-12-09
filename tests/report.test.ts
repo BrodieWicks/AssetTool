@@ -24,6 +24,6 @@ it("requires explicit inspector approval with non-empty text", () => {
     "approved",
     "Inspector reviewed and entered this finding.",
   );
-  expect(reportHtml(i)).toContain("VERIFIED BY INSPECTOR");
+  expect(reportHtml(i)).toContain("VERIFIED FINDING");
   expect(i.observations[0].text).toBe(o.text);
 });

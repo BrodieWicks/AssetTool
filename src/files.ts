@@ -150,6 +150,10 @@ export async function resizePhoto(
   }
 }
 export async function exportReport(inspection: Inspection) {
+  if (inspection.reportDetails?.branding) {
+    const { hydrateReportInspection } = await import("./brandingMedia");
+    inspection = await hydrateReportInspection(inspection);
+  }
   const images: Record<string, string> = {};
   for (const e of inspection.observations.flatMap((o) => o.evidence))
     if (e.kind === "photo" && !e.synthetic) {
@@ -170,7 +174,7 @@ export async function exportReport(inspection: Inspection) {
       )
       .replace(
         "</style>",
-        "@page{@bottom-left{content:none}@bottom-right{content:none}}</style>",
+        ".branding-header,.branding-footer{display:none}@page:first{@top-center{background-image:none}@bottom-center{background-image:none}}@page{@top-center{background-image:none}@bottom-center{background-image:none}@bottom-left{content:none}@bottom-right{content:none}}</style>",
       ),
   });
   const { stampReportPdf } = await import("./reportPdf");
@@ -189,6 +193,10 @@ export async function exportReport(inspection: Inspection) {
 }
 
 export async function exportWord(i: Inspection) {
+  if (i.reportDetails?.branding) {
+    const { hydrateReportInspection } = await import("./brandingMedia");
+    i = await hydrateReportInspection(i);
+  }
   const { buildReport } = await import("./reportModel");
   const { reportDocx } = await import("./reportDocx");
   const photos: Record<string, Uint8Array> = {};

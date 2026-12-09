@@ -1,3 +1,11 @@
+import { clientReportHtml as legacyHtml } from "./reportLegacy";
+import {
+  ink,
+  imageOptions,
+  reportMargins,
+  brandingSize,
+  photoRows,
+} from "./reportLayout";
 import type { Inspection } from "./domain";
 export const escapeHtml = (text: string) =>
   text.replace(
@@ -77,12 +85,14 @@ export function clientReportHtml(
   r: ReportDocument,
   images: Record<string, string> = {},
 ): string {
+  if (r.templateVersion === "impulse-master/1") return legacyHtml(r, images);
   const e = escapeHtml,
     b = r.branding;
+  const margins = reportMargins(b);
   const footerCss =
     '"' +
     Array.from(
-      `${b.companyName} | ${r.reference} / Revision ${r.revision}\n${b.footer}`,
+      `${b.companyName} | ${r.reference} / Revision ${r.revision}\n${b.showFooterText === false ? "" : b.footer}`,
     )
       .map((c) => "\\" + c.codePointAt(0)!.toString(16) + " ")
       .join("") +
@@ -91,11 +101,29 @@ export function clientReportHtml(
     /^data:image\/(png|jpeg);base64,[a-z0-9+/=]+$/i.test(v) ? v : "";
   const img = (v: string, cls = "") =>
     asset(v) ? `<img class="${cls}" src="${asset(v)}">` : "";
+  const marginImages = (first: boolean, footer: boolean) => {
+    const keys = footer
+      ? (["footerImage"] as const)
+      : (["logo", "headerImage"] as const);
+    const selected = keys.filter(
+      (k) => asset(b[k] || "") && (first || imageOptions(b, k).repeat),
+    );
+    return `content:"";width:100%;height:${footer ? margins.bottom - 30 : margins.top - 15}pt;background-repeat:no-repeat;background-image:${selected.map((k) => 'url("' + asset(b[k]!) + '")').join(",") || "none"};background-size:${
+      selected
+        .map((k) => {
+          const size = brandingSize(b, k, 0.75)!;
+          return size.width + "pt " + size.height + "pt";
+        })
+        .join(",") || "auto"
+    };background-position:${selected.map((k) => imageOptions(b, k).alignment + " " + (k === "headerImage" && b.logo ? "bottom" : "top")).join(",") || "center"};`;
+  };
   const p = (v: string) => `<p>${e(v || "Not provided")}</p>`;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
- @page{size:A4;margin:27mm 19mm 23mm;@bottom-left{content:${footerCss};font-family:Arial;font-size:8pt;white-space:pre-wrap;vertical-align:middle;width:85%}@bottom-right{content:'Page ' counter(page);font-size:8pt;width:15%}}
- *{box-sizing:border-box}body{font-family:'${b.bodyFont}';color:#263c3b;font-size:10pt;line-height:1.5;margin:0}h1,h2,h3{font-family:'${b.headingFont}';color:${b.primary};break-after:avoid}h1{font-size:28pt;line-height:1.15}h2{font-size:17pt;margin-top:22pt;border-bottom:1px solid ${b.secondary};padding-bottom:5pt}h3{font-size:13pt}p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}header{border-bottom:3px solid ${b.secondary};padding-bottom:12pt}header img{max-width:160px;max-height:65px}header .banner{max-width:100%;max-height:120px}table{border-collapse:collapse;width:100%;table-layout:fixed;margin:12pt 0}th,td{border-bottom:1px solid #ced9d5;text-align:left;vertical-align:top;padding:7pt;overflow-wrap:anywhere}th{background:${b.primary};color:white}thead{display:table-header-group}tr{break-inside:avoid}.photo{break-inside:avoid;margin:12pt 0}.photo img{max-width:100%;max-height:240pt;object-fit:contain}.caption,footer,.status{font-size:9pt;color:#52645d}footer{display:none}.label{letter-spacing:1.5px;color:${b.secondary};font-size:9pt;font-weight:bold}
- </style></head><body><header>${img(b.headerImage, "banner")}${img(b.logo)}<strong>${e(b.companyName)}</strong><div>${e(b.contact)}${b.abn ? " · ABN " + e(b.abn) : ""}</div></header><p class="label">FIELD INSPECTION / REPORT</p><h1>${e(r.title)}</h1><h3>${e(r.site || "Site not provided")}</h3><p class="status">${r.synthetic ? "SYNTHETIC EXAMPLE · " : ""}${r.issued ? "INSPECTOR REVIEWED" : "DRAFT · REVIEW REQUIRED"} · Revision ${r.revision}</p>
+ @page{ @top-center{${marginImages(false, false)}} @bottom-center{${marginImages(false, true)}} size:A4;margin:${margins.top}pt 19mm ${margins.bottom}pt;@bottom-left{content:${footerCss};font-family:Arial;font-size:8pt;white-space:pre-wrap;vertical-align:bottom;padding-bottom:7pt;width:85%}@bottom-right{content:${b.pageNumbers === false ? "none" : "'Page ' counter(page)"};font-size:8pt;width:15%}}
+ @page:first{@top-center{${marginImages(true, false)}}@bottom-center{${marginImages(true, true)}}}
+ *{box-sizing:border-box}body{font-family:'${b.bodyFont}';color:#263c3b;font-size:9.5pt;line-height:1.35;margin:0}h1,h2,h3{font-family:'${b.headingFont}';color:${ink(b.primary) === "#111111" ? "#263c3b" : b.primary};break-after:avoid}h1{font-size:28pt;line-height:1.15;margin:10pt 0 6pt}h2{font-size:17pt;margin:12pt 0 7pt;border-bottom:1px solid ${b.secondary};padding-bottom:5pt}h3{font-size:13pt}p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}header{border-bottom:3px solid ${b.secondary};padding-bottom:4pt}header img{max-width:160px;max-height:65px}header .banner{max-width:100%;max-height:120px}table{border-collapse:collapse;width:100%;table-layout:fixed;margin:8pt 0}th,td{border-bottom:1px solid #ced9d5;text-align:left;vertical-align:top;padding:4pt;overflow-wrap:anywhere}th{background:${b.primary};color:${ink(b.primary)}}thead{display:table-header-group}tr{break-inside:avoid}.photo{break-inside:avoid;margin:12pt 0}.photo img{max-width:100%;max-height:240pt;object-fit:contain}.caption,footer,.status{font-size:9pt;color:#52645d}footer{display:none}.label{letter-spacing:1.5px;color:${ink(b.secondary) === "#111111" ? "#263c3b" : b.secondary};font-size:9pt;font-weight:bold}
+ .overview tbody tr:nth-child(odd){background:#f1f5f4}.finding-intro{break-inside:avoid}.finding-name{overflow-wrap:anywhere}.finding{margin:18pt 0 8pt}.finding-bar{background:${b.primary};color:${ink(b.primary)};display:table;width:100%;break-after:avoid;margin:0 0 12pt}.finding-ref{display:table-cell;width:60pt;background:${b.secondary};color:${ink(b.secondary)};font-size:15pt;font-weight:bold;padding:12pt}.finding-name{display:table-cell;padding:10pt;font-size:15pt;font-weight:bold}.finding-name small{display:block;font-size:9pt;font-weight:normal;margin-top:5pt}.panel{break-inside:avoid;background:#eaf1f0;padding:7pt;margin:6pt 0}.panel p{margin:4pt 0}.limits{background:#f2f3f5}.photos{width:100%;margin:8pt 0}.photos td{width:50%;border:0;padding:5pt}.photos img{max-width:100%;max-height:${b.photoColumns === 1 ? 280 : 165}pt;object-fit:contain}.photos .detail-photo img{max-height:270pt}.photos p{font-size:8pt;margin:5pt 0}.finding-label{font-weight:bold;break-after:avoid;font-size:9pt}
+ </style></head><body><header>${b.showCompanyDetails === false ? "" : `<strong>${e(b.companyName)}</strong><div>${e(b.contact)}${b.abn ? " / ABN " + e(b.abn) : ""}</div>`}</header><p class="label">FIELD INSPECTION / REPORT</p><h1>${e(r.title)}</h1><h3>${e(r.site || "Site not provided")}</h3><p class="status">${r.synthetic ? "SYNTHETIC EXAMPLE · " : ""}${r.issued ? "INSPECTOR REVIEWED" : "DRAFT · REVIEW REQUIRED"} · Revision ${r.revision}</p>
  <table>${[
    ["Client", r.client],
    ["Site / address", r.site],
@@ -108,7 +136,7 @@ export function clientReportHtml(
    )
    .join("")}</table>
  <h2>01 Executive summary</h2>${p(r.summary)}<h2>02 Scope and limitations</h2>${p(r.scope)}${p(r.limitations)}
- <h2>03 Findings overview</h2><p>${r.findings.length} inspector-approved findings. ${r.pending} pending and ${r.rejected} rejected observations excluded.</p><table><thead><tr><th>Ref.</th><th>Area / asset</th><th>Verified finding</th><th>Reviewed action</th></tr></thead><tbody>${r.findings.map((f) => `<tr><td>${e(f.reference)}</td><td>${e([f.location, f.asset].filter(Boolean).join(" / "))}</td><td>${e(f.description.length > 180 ? f.description.slice(0, 180) + "…" : f.description)}</td><td>${e(f.actions.length > 120 ? f.actions.slice(0, 120) + "…" : f.actions)}</td></tr>`).join("")}</tbody></table>
+ <h2>03 Findings overview</h2><p>${r.findings.length} inspector-approved findings. ${r.pending} pending and ${r.rejected} rejected observations excluded.</p><table class="overview"><colgroup><col style="width:10%"><col style="width:30%"><col></colgroup><thead><tr><th>Ref.</th><th>Area / asset</th><th>Finding at a glance</th></tr></thead><tbody>${r.findings.map((f) => `<tr><td>${e(f.reference)}</td><td>${e([f.location, f.asset].filter(Boolean).join(" / "))}</td><td>${e(f.description.length > 180 ? f.description.slice(0, 180) + "…" : f.description)}</td></tr>`).join("")}</tbody></table>
  ${[...new Set(r.findings.map((f) => f.group))]
    .map(
      (group) =>
@@ -116,12 +144,20 @@ export function clientReportHtml(
          .filter((f) => f.group === group)
          .map(
            (f) =>
-             `<section><h3>${e(f.reference)} | ${e(f.location || f.asset || "Finding")}</h3><p class="status">VERIFIED BY INSPECTOR${f.category ? " · " + e(f.category) : ""}${f.asset ? " · " + e(f.asset) : ""}</p>${p(f.description)}${f.actions ? "<h3>Recommended action · reviewed</h3>" + p(f.actions) : ""}${f.limitations ? "<h3>Finding-specific limitations</h3>" + p(f.limitations) : ""}${f.photos.map((ph) => `<figure class="photo">${images[ph.id] ? img(images[ph.id]!) : "<p>Photograph unavailable in this export.</p>"}<figcaption class="caption">${e(f.reference + " · " + ph.caption)}</figcaption></figure>`).join("")}</section>`,
+             `<section class="finding"><div class="finding-intro"><div class="finding-bar"><span class="finding-ref">${e(f.reference)}</span><span class="finding-name">${e(f.asset || "Reviewed finding")}<small>${e([f.location, f.category].filter(Boolean).join(" / "))}</small></span></div>${(f.description.match(/[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/g) || [f.description]).map((chunk, n) => `<div class="finding-label">${e(f.reference)} / ${n ? "continued" : "VERIFIED FINDING"}</div>${p(chunk.trim())}${n === 0 ? "</div>" : ""}`).join("")}${f.actions ? `<div class="panel"><div class="finding-label">${e(f.reference)} / Reviewed action</div>${p(f.actions)}</div>` : ""}${f.limitations ? `<div class="panel limits"><div class="finding-label">${e(f.reference)} / Limitations</div>${p(f.limitations)}</div>` : ""}<table class="photos">${photoRows(
+               f.photos.filter((photo) => asset(images[photo.id] || "")),
+               b.photoColumns || 2,
+             )
+               .map(
+                 (row) =>
+                   `<tr${row[0]?.large ? ' class="detail-photo"' : ""}>${row.map((photo) => `<td colspan="${row.length === 1 && b.photoColumns !== 1 ? 2 : 1}">${img(images[photo.id]!)}<p>${e(f.reference + " / " + photo.caption)}</p></td>`).join("")}</tr>`,
+               )
+               .join("")}</table></section>`,
          )
          .join("")}`,
    )
    .join("")}
- <h2>04 Review and issue</h2>${p(r.inspector)}${p(r.reviewedAt ? "Reviewed " + r.reviewedAt : "Report-level review pending. Unverified AI suggestions are excluded.")}${p(b.disclaimers)}<footer>${e(b.companyName)} | ${e(r.reference)} · Revision ${r.revision}<p>${e(b.footer)}</p></footer></body></html>`;
+ <h2>04 Review and issue</h2>${p(r.inspector)}${p(r.reviewedAt ? "Reviewed " + r.reviewedAt : "Report-level review pending. Unverified AI suggestions are excluded.")}${p(b.disclaimers)}<footer>${e(b.companyName)} | ${e(r.reference)} · Revision ${r.revision}<p>${e(b.showFooterText === false ? "" : b.footer)}</p></footer></body></html>`;
 }
 export function reportHtml(
   i: Inspection,

@@ -1,3 +1,5 @@
+import { Image } from "react-native";
+import { dimensions } from "./reportLayout";
 import { supabase } from "./supabase";
 import {
   brandingSchema,
@@ -7,23 +9,7 @@ import {
 import * as Picker from "expo-document-picker";
 import { readBytes } from "./files";
 import { randomUUID } from "expo-crypto";
-export async function hydrateBranding(value: unknown): Promise<Branding> {
-  const b = brandingSchema.parse({ ...defaultBranding, ...(value as object) });
-  for (const key of ["logo", "headerImage"] as const) {
-    if (b[key] && !b[key].startsWith("data:")) {
-      if (!supabase) throw new Error("Connect to download branding assets.");
-      const { data, error } = await supabase.storage
-        .from("report-branding")
-        .download(b[key]);
-      if (error) throw error;
-      const bytes = new Uint8Array(await data.arrayBuffer());
-      let binary = "";
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      b[key] = `data:${data.type};base64,${btoa(binary)}`;
-    }
-  }
-  return b;
-}
+export { hydrateBranding } from "./brandingMedia";
 export async function loadBranding(org: string) {
   if (!supabase) return { ...defaultBranding };
   const { data, error } = await supabase
@@ -46,10 +32,19 @@ export async function uploadBranding(org: string) {
   const bytes = await readBytes(asset.uri);
   if (bytes.length > 4000000)
     throw new Error("Choose an image smaller than 4 MB.");
-  const png =
-    bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71;
-  const jpg = bytes[0] === 255 && bytes[1] === 216;
-  if (!png && !jpg) throw new Error("Choose a PNG or JPEG image.");
+  const checked = dimensions(bytes);
+  await new Promise<void>((resolve, reject) =>
+    Image.getSize(
+      asset.uri,
+      (w, h) =>
+        w === checked.width && h === checked.height
+          ? resolve()
+          : reject(new Error("Image dimensions do not match.")),
+      () => reject(new Error("Image could not be decoded.")),
+    ),
+  );
+  const { type } = checked;
+  const png = type === "png";
   const path = `${org}/${randomUUID()}.${png ? "png" : "jpg"}`;
   const { error } = await supabase.storage
     .from("report-branding")

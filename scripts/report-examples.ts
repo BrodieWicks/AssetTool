@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { chromium } from "@playwright/test";
@@ -20,6 +20,12 @@ const photo = await sharp("server-data/live-ai/padlock.jpg")
   .toBuffer();
 const portrait = await sharp(photo).rotate(90).toBuffer();
 const metrics = [];
+const brandPath =
+  process.argv[2] ?? "server-data/report-engine/brand-verified.png";
+const brandImage = existsSync(brandPath)
+  ? "data:image/png;base64," + readFileSync(brandPath).toString("base64")
+  : "";
+
 for (const kind of ["industrial", "residential"]) {
   const i = syntheticInspection(randomUUID);
   i.synthetic = true;
@@ -44,6 +50,29 @@ for (const kind of ["industrial", "residential"]) {
     branding: {
       ...defaultBranding,
       companyName: "IMPULSE ENGINEERING",
+      primary: kind === "industrial" ? "#17364d" : "#284940",
+      secondary: kind === "industrial" ? "#225e91" : "#8fc1af",
+      headingFont: kind === "industrial" ? "Calibri" : "Arial",
+      headerImage: brandImage,
+      footerImage: brandImage,
+      imageSettings: {
+        logo: { alignment: "left", width: 130, height: 40, repeat: true },
+        headerImage: {
+          alignment: "left",
+          width: 320,
+          height: 60,
+          repeat: true,
+        },
+        footerImage: {
+          alignment: "right",
+          width: 220,
+          height: 40,
+          repeat: kind === "industrial",
+        },
+      },
+      photoColumns: 2,
+      showCompanyDetails: false,
+
       footer: "Demonstration report · Not for reliance",
       disclaimers:
         "Synthetic report data. Photograph: Rusty Padlock by Garretttaggs, Wikimedia Commons, CC BY-SA 3.0. https://commons.wikimedia.org/wiki/File:Rusty_Padlock.jpg",

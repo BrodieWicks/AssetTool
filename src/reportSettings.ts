@@ -42,7 +42,7 @@ export const blankDetails: z.infer<typeof reportDetailsSchema> = {
   revision: 1,
   groupBy: "location" as const,
 };
-export const templateVersion = "impulse-master/1";
+export const templateVersion = "impulse-master/2";
 export type Plan = "basic" | "professional" | "business";
 // Explicit capability seam; no billing or inferred subscription upgrades.
 export const entitlements: Record<Plan, readonly string[]> = {
@@ -54,6 +54,7 @@ export const entitlements: Record<Plan, readonly string[]> = {
     "master",
     "branding",
     "custom-templates",
+    "header-footer-images",
     "google-docs",
   ],
 };
