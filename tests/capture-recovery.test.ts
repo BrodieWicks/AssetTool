@@ -37,7 +37,7 @@ import { openLocalStore } from "../src/storage";
 import { newInspection, newObservation, type Evidence } from "../src/domain";
 import { persistPhoto, recoverPhotos, type PhotoIO } from "../src/photoCapture";
 import { prepareInspection } from "../src/preparation";
-import { reportHtml } from "../src/report";
+import { auditReportHtml as reportHtml } from "../src/report";
 beforeEach(() => {
   sqlite.folder = mkdtempSync(join(tmpdir(), "impulse-capture-"));
 });

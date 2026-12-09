@@ -1,4 +1,64 @@
 import { z } from "zod";
+export const brandingSchema = z
+  .object({
+    companyName: z.string().max(200),
+    reportTitle: z.string().max(200),
+    primary: z.string().regex(/^#[0-9a-f]{6}$/i),
+    secondary: z.string().regex(/^#[0-9a-f]{6}$/i),
+    headingFont: z.enum(["Arial", "Calibri", "Times New Roman"]),
+    bodyFont: z.enum(["Arial", "Calibri", "Times New Roman"]),
+    abn: z.string().max(100),
+    contact: z.string().max(1000),
+    footer: z.string().max(1000),
+    disclaimers: z.string().max(6000),
+    logo: z.string().max(6000000),
+    headerImage: z.string().max(6000000),
+    footerImage: z.string().max(6000000).optional(),
+    imageSettings: z
+      .record(
+        z.enum(["logo", "headerImage", "footerImage"]),
+        z
+          .object({
+            alignment: z.enum(["left", "center", "right"]),
+            width: z.number().min(40).max(640),
+            height: z.number().min(20).max(120),
+            repeat: z.boolean(),
+            original: z.string().max(1000).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    photoColumns: z.union([z.literal(1), z.literal(2)]).optional(),
+    showCompanyDetails: z.boolean().optional(),
+    showFooterText: z.boolean().optional(),
+    pageNumbers: z.boolean().optional(),
+    version: z.number().int().positive(),
+  })
+  .strict();
+export const reportDetailsSchema = z
+  .object({
+    renderVersion: z.enum(["1", "2"]).optional(),
+    reference: z.string().max(150),
+    inspector: z.string().max(200),
+    inspectionDate: z.string().max(50),
+    scope: z.string().max(12000),
+    limitations: z.string().max(12000),
+    reviewedAt: z.string().nullable(),
+    revision: z.number().int().positive(),
+    groupBy: z.enum(["location", "asset", "category"]),
+    branding: brandingSchema.optional(),
+  })
+  .strict();
+export const findingContentSchema = z
+  .object({
+    asset: z.string().max(200),
+    category: z.string().max(200),
+    actions: z.string().max(6000),
+    limitations: z.string().max(6000),
+    largePhotos: z.array(z.uuid()).max(20).optional(),
+    captions: z.record(z.string(), z.string().max(1000)),
+  })
+  .strict();
 
 export const templateIds = [
   "general",
@@ -113,6 +173,7 @@ export const observationSchema = z
     suggestion: suggestionSchema.nullable(),
     review: z.enum(["pending", "approved", "rejected"]),
     verifiedText: z.string().max(12000),
+    reportContent: findingContentSchema.optional(),
     reviewedAt: z.iso.datetime().nullable(),
     transcript: z.string().max(12000),
     generation: z.number().int().nonnegative(),
@@ -138,7 +199,17 @@ export const inspectionSchema = z
     status: z.enum(["capturing", "finished", "review", "approved"]),
     observations: z.array(observationSchema).max(100),
     reportSummary: z.string().max(12000),
+    reportDetails: reportDetailsSchema.optional(),
     synthetic: z.boolean(),
+    localImport: z
+      .object({
+        sourceInspectionId: z.uuid(),
+        sourceOrganisationId: z.uuid(),
+        importedAt: z.iso.datetime(),
+        suggestionsOrigin: z.literal("local-mock"),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -218,6 +289,14 @@ export function reviewObservation(
     reviewedAt: new Date().toISOString(),
   };
 }
+export class SuggestionValidationError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 // Preserve the original quote; richer descriptions remain evidence-linked, unverified drafts.
 export function validateSuggestion(
   value: unknown,
@@ -225,7 +304,10 @@ export function validateSuggestion(
 ): Suggestion {
   const suggestion = suggestionSchema.parse(value);
   if (suggestion.sourceQuote !== observation.text)
-    throw new Error("AI altered or invented inspector evidence.");
+    throw new SuggestionValidationError(
+      "source_quote_changed",
+      "AI altered or invented inspector evidence.",
+    );
   const ids = observation.evidence
     .filter((e) => e.kind === "photo")
     .map((e) => e.id)
@@ -235,17 +317,26 @@ export function validateSuggestion(
       suggestion.evidenceChecks.map((e) => e.evidenceId).sort(),
     ) !== JSON.stringify(ids)
   )
-    throw new Error("Invalid evidence references.");
+    throw new SuggestionValidationError(
+      "photo_evidence_mismatch",
+      "Invalid evidence references.",
+    );
   const refs = new Set(observation.evidence.map((e) => e.id));
   if (suggestion.supportingEvidenceIds?.some((id) => !refs.has(id)))
-    throw new Error("Invalid supporting evidence references.");
+    throw new SuggestionValidationError(
+      "supporting_evidence_mismatch",
+      "Invalid supporting evidence references.",
+    );
   if (
     !observation.text.trim() &&
     !observation.transcript.trim() &&
     !refs.size &&
     suggestion.professionalDescription?.trim()
   )
-    throw new Error("Unsupported finding without evidence.");
+    throw new SuggestionValidationError(
+      "unsupported_finding",
+      "Unsupported finding without evidence.",
+    );
   const generated = [
     suggestion.professionalDescription,
     suggestion.executiveSummary,
@@ -257,20 +348,24 @@ export function validateSuggestion(
     .filter(Boolean)
     .join(" ");
   const supplied = observation.text + " " + observation.transcript;
-  const measurements =
+  const measurements: string[] =
     generated.match(
       /\b\d+(?:\.\d+)?\s*(?:mm|cm|metres?|meters?|m²|m2|kpa|mpa|°c|kg|kn)\b/gi,
     ) || [];
   if (
     measurements.some((m) => !supplied.toLowerCase().includes(m.toLowerCase()))
   )
-    throw new Error("AI introduced an unsupported measurement.");
+    throw new SuggestionValidationError(
+      "unsupported_measurement",
+      "AI introduced an unsupported measurement.",
+    );
   if (
     /\b(?:is compliant|is noncompliant|non-compliant|tenant is liable|tenant is responsible|condition rating\s*[:=]?\s*\d|(?:minor|major|severe) defect)\b/i.test(
       generated,
     )
   )
-    throw new Error(
+    throw new SuggestionValidationError(
+      "restricted_conclusion",
       "AI introduced a restricted engineering or liability conclusion.",
     );
   return suggestion;

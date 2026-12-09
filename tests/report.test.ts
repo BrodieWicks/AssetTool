@@ -2,13 +2,13 @@ import { expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { syntheticInspection } from "../src/synthetic";
 import { mockSuggestion, reviewObservation } from "../src/domain";
-import { reportHtml } from "../src/report";
+import { reportHtml, auditReportHtml } from "../src/report";
 it("exports editable manual findings without a provider and escapes untrusted content", () => {
   const i = syntheticInspection(randomUUID);
   const o = i.observations[0]!;
   o.text = '<script>alert("x")</script>';
   o.suggestion = mockSuggestion(o);
-  const html = reportHtml(i);
+  const html = auditReportHtml(i);
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
   expect(html).toContain("UNVERIFIED");
@@ -24,6 +24,6 @@ it("requires explicit inspector approval with non-empty text", () => {
     "approved",
     "Inspector reviewed and entered this finding.",
   );
-  expect(reportHtml(i)).toContain("VERIFIED BY INSPECTOR");
+  expect(reportHtml(i)).toContain("VERIFIED FINDING");
   expect(i.observations[0].text).toBe(o.text);
 });

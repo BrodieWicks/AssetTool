@@ -150,6 +150,10 @@ export async function resizePhoto(
   }
 }
 export async function exportReport(inspection: Inspection) {
+  if (inspection.reportDetails?.branding) {
+    const { hydrateReportInspection } = await import("./brandingMedia");
+    inspection = await hydrateReportInspection(inspection);
+  }
   const images: Record<string, string> = {};
   for (const e of inspection.observations.flatMap((o) => o.evidence))
     if (e.kind === "photo" && !e.synthetic) {
@@ -163,12 +167,68 @@ export async function exportReport(inspection: Inspection) {
       }
     }
   const result = await Print.printToFileAsync({
-    html: reportHtml(inspection, images),
+    html: reportHtml(inspection, images)
+      .replace(
+        "footer{display:none}",
+        "footer{font-size:8pt;break-inside:avoid;margin-top:8pt}",
+      )
+      .replace(
+        "</style>",
+        ".branding-header,.branding-footer{display:none}@page:first{@top-center{background-image:none}@bottom-center{background-image:none}}@page{@top-center{background-image:none}@bottom-center{background-image:none}@bottom-left{content:none}@bottom-right{content:none}}</style>",
+      ),
   });
+  const { stampReportPdf } = await import("./reportPdf");
+  const { buildReport } = await import("./reportModel");
+  const pdfBytes = await stampReportPdf(
+    await new File(result.uri).bytes(),
+    buildReport(inspection),
+  );
+  await new File(result.uri).write(pdfBytes);
   if (await Sharing.isAvailableAsync())
     await Sharing.shareAsync(result.uri, {
       mimeType: "application/pdf",
       UTI: "com.adobe.pdf",
     });
   else await Print.printAsync({ uri: result.uri });
+}
+
+export async function exportWord(i: Inspection) {
+  if (i.reportDetails?.branding) {
+    const { hydrateReportInspection } = await import("./brandingMedia");
+    i = await hydrateReportInspection(i);
+  }
+  const { buildReport } = await import("./reportModel");
+  const { reportDocx } = await import("./reportDocx");
+  const photos: Record<string, Uint8Array> = {};
+  for (const e of i.observations.flatMap((o) => o.evidence))
+    if (e.kind === "photo") {
+      try {
+        photos[e.id] = await readBytes(e.aiUri || e.originalUri);
+      } catch {
+        /* Render explicit unavailable marker. */
+      }
+    }
+  const bytes = await reportDocx(buildReport(i), photos);
+  const file = new File(Paths.cache, "inspection-report.docx");
+  file.create({ overwrite: true });
+  await file.write(bytes);
+  if (await Sharing.isAvailableAsync())
+    await Sharing.shareAsync(file.uri, {
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      UTI: "org.openxmlformats.wordprocessingml.document",
+    });
+  else throw new Error("Document sharing is unavailable on this device.");
+}
+
+export async function exportAudit(i: Inspection) {
+  const json = JSON.stringify(
+    { format: "impulse-evidence-audit/1", inspection: i },
+    null,
+    2,
+  );
+  const file = new File(Paths.cache, "inspection-audit.json");
+  file.create({ overwrite: true });
+  await file.write(json);
+  await Sharing.shareAsync(file.uri, { mimeType: "application/json" });
 }

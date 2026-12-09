@@ -4,18 +4,19 @@ import {
   emptyUsage,
   UsageSchema,
   validateSuggestion,
+  SuggestionValidationError,
   type Inspection,
   type Observation,
   type Usage,
-} from "../src/domain";
-import type { Settings } from "./config";
-import { ProcessingError, type Store, type Job } from "./store";
+} from "../src/domain.js";
+import type { Settings } from "./config.js";
+import { ProcessingError, type Store, type Job } from "./store.js";
 import {
   ProviderFailure,
   type AIProvider,
   type AudioInput,
   type PhotoInput,
-} from "./providers";
+} from "./providers.js";
 export interface PreparedEvidence {
   photos: PhotoInput[];
   audio: AudioInput[];
@@ -58,12 +59,15 @@ export function processingPlan(
     provider: settings.provider,
     model: settings.model,
     transcriptionModel: settings.transcriptionModel,
+    ...(settings.reasoningEffort
+      ? { reasoningEffort: settings.reasoningEffort }
+      : {}),
     input: settings.inputUsdPerMillion,
     output: settings.outputUsdPerMillion,
     audio: settings.audioUsdPerMinute,
     maxOutput: settings.maxOutputTokens,
     schema: 2,
-    prompt: 2,
+    prompt: 3,
   };
 
   const audio = evidence.audio.map((a) => {
@@ -131,7 +135,9 @@ export class Processor {
     upper: number,
     call: () => Promise<{ value: unknown; usage: Usage }>,
     validate: (v: unknown) => T,
+    beforeOperation: () => void,
   ) {
+    beforeOperation();
     const reservation = await this.store.reserve(
       key,
       i.organisationId,
@@ -168,14 +174,27 @@ export class Processor {
     } catch (error) {
       if (error instanceof ProviderFailure) usage = error.usage;
       const uncertain = error instanceof ProviderFailure && error.uncertain;
+      const diagnostic =
+        error instanceof ProviderFailure ? error.diagnostic : undefined;
+      const validationCode =
+        error instanceof SuggestionValidationError
+          ? error.code
+          : error instanceof z.ZodError
+            ? "invalid_suggestion_schema"
+            : null;
+      if (validationCode)
+        console.warn(
+          "[Impulse Inspect validation]",
+          JSON.stringify({ code: validationCode }),
+        );
       await this.store.settle(
         key,
         uncertain ? "uncertain" : "failed",
         null,
         usage,
         uncertain
-          ? "Provider outcome unknown; reconcile before any retry."
-          : "Processing failed; no automatic retry.",
+          ? `Provider outcome unknown; reconcile before any retry.${diagnostic ? ` HTTP ${diagnostic.status}; ${diagnostic.code}; request ${diagnostic.requestId || "unavailable"}.` : ""}`
+          : `Processing failed; no automatic retry.${validationCode ? ` Validation: ${validationCode}.` : ""}`,
       );
       throw new ProcessingError(
         uncertain ? "uncertain" : "processing_failed",
@@ -191,6 +210,7 @@ export class Processor {
     o: Observation,
     evidence: PreparedEvidence,
     approvedSettings?: Settings,
+    beforeOperation: () => void = () => {},
   ) {
     const settings =
       approvedSettings || (await this.store.settings(i.organisationId));
@@ -239,6 +259,7 @@ export class Processor {
             .parse(v),
           cacheRoot: planned.rootKey,
         }),
+        beforeOperation,
       );
       transcripts.push(r.value.text);
       jobs.push(r);
@@ -256,6 +277,7 @@ export class Processor {
       plan.analysis.upper,
       () => provider.analyse({ ...o, transcript }, evidence.photos, settings),
       (v) => validateSuggestion(v, { ...o, transcript }),
+      beforeOperation,
     );
     jobs.push(r);
     return {

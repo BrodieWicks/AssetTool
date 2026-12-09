@@ -4,6 +4,8 @@ An offline-first field inspection app built with React Native, Expo, TypeScript 
 
 **Development implementation, not a validated engineering assessment system.** Read [verification and limitations](docs/VERIFICATION.md) before using real inspection data. No payments, 3D scanning or robotics are implemented.
 
+The [8 December live AI validation report](docs/LIVE_AI_TEST_2026-12-08.md) records genuine paid text/photo/voice/mixed processing, review/export and unchanged-request caching on the hosted development backend. It includes expenditure, the retained earlier uncertain reservation, known failures and the pending physical iPhone acceptance checklist. Earlier setup records below describe previous paid-lock checkpoints.
+
 ![Inspection workspace](docs/screenshots/workspace.png)
 
 ## Run the synthetic workflow
@@ -35,6 +37,9 @@ It binds to `127.0.0.1:8787`, uses durable development SQLite accounting, and on
 
 ## Validate
 
+For the pre-confirmation iPhone processing failure and exact port-8083 refresh
+commands, see [iPhone AI runtime investigation](docs/IPHONE_AI_RUNTIME.md).
+
 ```sh
 npm run check
 npx playwright install chromium
@@ -64,6 +69,10 @@ AI may rewrite notes, describe directly visible conditions, suggest likely asset
 Paid processing requires an authenticated estimate plus a separate confirmation for the quoted inspection/settings version. Existing reservations, lifetime/per-inspection budgets, media/output allowances, persisted cache and uncertain-job reconciliation remain in force. Saving, recovery, preparation, synchronisation and export never automatically call a paid provider.
 
 See [Windows hosted setup and iPhone live-test guide](docs/WINDOWS_LIVE_SETUP.md) and [capture reliability details](docs/CAPTURE_RELIABILITY.md).
+
+The [cloud development handover](docs/CLOUD_DEVELOPMENT_HANDOVER.md) records the migrated Sydney Supabase project and healthy Vercel Hobby development API. Live health/database readiness, unauthenticated rejection and transactional database isolation/budget checks pass. Desktop sign-in, authenticated synthetic inspection upload and the hosted administrator dashboard were verified. Local public configuration is ready on Expo port 8082, and paid processing stays locked off. Physical iPhone/desktop evidence transfer remains to be verified.
+
+For iPhone/desktop configuration, preserved mock history and explicit snapshot import, follow [device synchronisation](docs/DEVICE_SYNC.md). Import checks original photo/audio checksums, retains the old workspace, avoids repeated copies and uploads only on explicit synchronisation. Paid AI stays disabled during verification.
 
 ## Continuous mobile capture
 

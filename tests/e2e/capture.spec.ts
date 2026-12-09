@@ -80,8 +80,6 @@ test("multiple photographs confirm persistence, preview originals, remove accide
   await page
     .getByRole("button", { name: "◎ Take photograph", exact: true })
     .click();
-  const allow = page.getByRole("button", { name: "Allow camera", exact: true });
-  if (await allow.isVisible()) await allow.click();
   await page.waitForFunction(() => {
     const v = document.querySelector("video");
     return v && v.readyState >= 2;
@@ -207,8 +205,6 @@ test("capture persists originals offline with pending preparation across restart
   await page
     .getByRole("button", { name: "◎ Take photograph", exact: true })
     .click();
-  const allow = page.getByRole("button", { name: "Allow camera", exact: true });
-  if (await allow.isVisible()) await allow.click();
   await page.waitForFunction(() => {
     const v = document.querySelector("video");
     return v && v.readyState >= 2;

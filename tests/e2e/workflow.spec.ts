@@ -62,17 +62,28 @@ test("synthetic capture → explicit mock processing → inspector review → PD
   await page
     .getByRole("button", { name: "Mark report reviewed", exact: true })
     .click();
+  await context.setOffline(true);
+  const downloadEvent = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Export editable Word", exact: true })
+    .click();
+  const word = await downloadEvent;
+  expect(word.suggestedFilename()).toBe("inspection-report.docx");
+  expect(await word.failure()).toBeNull();
+  await context.setOffline(false);
   const popupEvent = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Export branded PDF ↗" }).click();
   const popup = await popupEvent;
   await expect(
-    popup.getByText(
-      "Synthetic inspector-verified finding. No measurements taken.",
-      { exact: true },
-    ),
+    popup
+      .getByText(
+        "Synthetic inspector-verified finding. No measurements taken.",
+        { exact: true },
+      )
+      .last(),
   ).toBeVisible();
   await expect(
-    popup.getByText("SYNTHETIC DEMONSTRATION", { exact: false }),
+    popup.getByText("SYNTHETIC EXAMPLE", { exact: false }),
   ).toBeVisible();
   await popup.close();
   expect(processingRequests).toHaveLength(0);
@@ -144,13 +155,13 @@ test("administrator reads and saves limits through the local backend", async ({
   await expect(
     page.getByText("Models & allowances", { exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Per-inspection spending limit (USD)").fill("0.75");
+  await page.getByLabel("Per-inspection spending limit (USD)").fill("0.20");
   await page
     .getByRole("button", { name: "Save configuration", exact: true })
     .click();
   await expect(
     page.getByLabel("Per-inspection spending limit (USD)"),
-  ).toHaveValue("0.75");
+  ).toHaveValue("0.2");
 });
 test("browser camera retains an original and resized copy with reported location accuracy", async ({
   page,
@@ -172,8 +183,8 @@ test("browser camera retains an original and resized copy with reported location
   await page
     .getByRole("button", { name: "◎ Take photograph", exact: true })
     .click();
-  const allow = page.getByRole("button", { name: "Allow camera", exact: true });
-  if (await allow.isVisible()) await allow.click();
+  // Permission is pre-granted above. Its initial async read may briefly render
+  // Allow camera, so wait for the granted state instead of clicking a disappearing control.
   const take = page.getByRole("button", {
     name: "Take photograph",
     exact: true,

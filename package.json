@@ -2,6 +2,7 @@
   "name": "impulse-inspect",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -11,23 +12,28 @@
     "server": "tsx watch server/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test",
+    "check": "npm run typecheck && npm test && npm run test:server-build",
+    "test:server-build": "tsc -p tsconfig.server.json && node scripts/verify-server-build.mjs",
     "export:web": "expo export --platform web",
     "test:e2e": "playwright test",
+    "test:auth": "playwright test -c playwright.auth.config.ts",
     "server:configured": "tsx --env-file=.env.server server/index.ts",
-    "provision:org": "tsx --env-file=.env.server scripts/provision-org.ts"
+    "provision:org": "tsx --env-file=.env.server scripts/provision-org.ts",
+    "verify:cloud": "tsx --env-file=.env.server scripts/verify-cloud.ts"
   },
   "engines": {
-    "node": ">=24.3.0"
+    "node": "24.x"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
     "@fastify/cors": "^11.1.0",
     "@supabase/supabase-js": "^2.119.2",
+    "docx": "^9.16.2",
     "expo": "~58.1.0",
     "expo-audio": "~58.0.12",
     "expo-camera": "~58.0.14",
     "expo-crypto": "~58.0.9",
+    "expo-document-picker": "^58.0.5",
     "expo-file-system": "~58.0.15",
     "expo-haptics": "~58.0.8",
     "expo-image-manipulator": "~58.0.16",
@@ -39,6 +45,7 @@
     "expo-status-bar": "~58.0.5",
     "fastify": "^5.6.2",
     "music-metadata": "^13.0.2",
+    "pdf-lib": "^1.17.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -52,6 +59,7 @@
     "@playwright/test": "^1.65.1",
     "@types/node": "^24.0.0",
     "@types/react": "latest",
+    "fflate": "^0.8.4",
     "prettier": "^3.10.1",
     "tsx": "^4.20.6",
     "typescript": "~6.0.3",

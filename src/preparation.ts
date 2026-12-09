@@ -9,6 +9,7 @@ export async function prepareInspection(
   const record = await store.get(id);
   if (!record) throw new Error("Inspection not found.");
   const failures: string[] = [];
+  const errors: unknown[] = [];
   const photos = record.document.observations
     .flatMap((o) => o.evidence)
     .filter((e) => e.kind === "photo" && !e.synthetic);
@@ -21,6 +22,7 @@ export async function prepareInspection(
       patch = { aiUri, preparation: "ready", preparationError: null };
     } catch (error) {
       failures.push(ev.id);
+      errors.push(error);
       patch = {
         preparation: "failed",
         preparationError:
@@ -41,5 +43,5 @@ export async function prepareInspection(
     };
     await store.save(document);
   }
-  return { document: (await store.get(id))!.document, failures };
+  return { document: (await store.get(id))!.document, failures, errors };
 }

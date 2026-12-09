@@ -2,6 +2,8 @@
 
 Use Windows **Command Prompt (cmd.exe)** and Node 24.3 or later. This runs the backend on your PC; it does not deploy a public service. Start with mock processing. The hosted setup and paid API test below still need real-device/cloud verification.
 
+See [current cloud setup status](CLOUD_DEVELOPMENT_HANDOVER.md) before creating resources or selecting a model. Paid processing is now locked off on the backend until explicitly enabled after infrastructure verification and owner approval.
+
 ## 1. Open the project
 
 Install Node.js 24 and Git for Windows, then open a new Command Prompt:
@@ -35,10 +37,12 @@ Open SQL Editor → New query. Run each numbered migration once, in order, then 
 ```bat
 type supabase\migrations\202611290001_inspection_foundation.sql
 type supabase\migrations\202611290002_reconciliation.sql
+type supabase\migrations\20261129211656_explicit_api_grants.sql
+type supabase\migrations\20261129215540_restrict_auto_rls_execution.sql
 type supabase\seed.sql
 ```
 
-An existing project already at these migrations needs no additional hosted DDL for this revision: new evidence metadata uses validated inspection JSON. SQLite/IndexedDB on the device upgrades automatically to add the capture journal. The seed is idempotent. Verify Storage → inspection-evidence is **private** and retain the RLS policies.
+An existing project with only the original two migrations needs the third explicit API-grants migration and fourth optional auto-RLS-helper hardening migration. The dedicated development project already has all four applied. New evidence metadata uses validated inspection JSON. SQLite/IndexedDB on the device upgrades automatically to add the capture journal. The seed is idempotent. Verify Storage → inspection-evidence is **private** and retain the RLS policies.
 
 Alternatively, use the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), link the intended test project and apply pending migrations:
 
@@ -83,6 +87,7 @@ PORT=8787
 SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_ONLY_SERVICE_ROLE_KEY
 OPENAI_API_KEY=
+AI_ALLOW_PAID_PROCESSING=false
 ALLOWED_ORIGIN=http://localhost:8081
 ```
 
@@ -141,9 +146,11 @@ Paste the key into OPENAI_API_KEY in `.env.server` using Notepad and restart `np
 
 In AI expenditure choose OpenAI. Select a Responses model with image input/strict JSON Schema and a transcription model supporting JSON. Enter OpenAI model IDs directly, without an `openai/` prefix.
 
-Examples to verify against your account's current availability: `gpt-4.1-mini` and `gpt-4o-mini-transcribe`. Check [model availability](https://developers.openai.com/api/docs/models/gpt-4.1-mini) and [current pricing](https://developers.openai.com/api/docs/pricing), including deprecations. At the documentation check on 29 November 2026, example rates were USD 0.40/million input tokens, 1.60/million output tokens and about 0.003/audio minute. These are examples, not guaranteed bills or automatic defaults. Audio per-minute pricing is an estimate; reported tokens are retained where supplied.
+The earlier `gpt-4.1-mini` and `gpt-4o-mini-transcribe` examples are deprecated. As checked on 30 November 2026, candidates are `gpt-6-luna` with reasoning effort **none** and `gpt-transcribe`. The [cloud handover model table](CLOUD_DEVELOPMENT_HANDOVER.md#current-model-candidates-and-costs) links current official prices, capability references and conservative price settings. These remain untested with a real API account and are not automatically enabled.
 
 For the first small test, start with organisation lifetime USD 2, inspection USD 0.25, 10 operations, 3 photos, 60 audio seconds and 1600 output tokens. Conservative reservations can exceed expected actual usage. Reduce evidence/output or consciously raise a limit if blocked. Never clear an uncertain job to bypass a limit. In Supabase mode models, prices and allowances live in organisation ai_settings; AI_* environment defaults do not override them.
+
+These conservative limits are now defaults and deployment ceilings. After owner approval for a specific paid test, set `AI_ALLOW_PAID_PROCESSING=true` only on the backend and restart/redeploy; keep the organisation in mock until ready to configure OpenAI. Raising a deployment ceiling requires an explicit server configuration change. Adding an API key alone does not permit paid processing.
 
 ## 9. One small paid test
 

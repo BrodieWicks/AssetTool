@@ -53,14 +53,29 @@ import {
   retainedUri,
   validatePhoto,
 } from "./src/files";
-import { apiRequest, liveMode, supabase } from "./src/supabase";
+import { apiRequest, liveMode, supabase, recoveryIntent } from "./src/supabase";
+import PasswordRecovery from "./src/PasswordRecovery";
+import { blobBytes } from "./src/blobBytes";
+import {
+  processingFailure,
+  type ProcessingStage,
+} from "./src/processingDiagnostics";
 import { supabaseTransport, syncInspection } from "./src/sync";
+import { pullInspections } from "./src/pullInspections";
+import { importLocalInspection, mockWorkspaceScope } from "./src/localImport";
+import {
+  inspectLocalHistory,
+  type LocalDiagnostics,
+} from "./src/localDiagnostics";
 import CaptureCamera from "./src/CaptureCamera";
 import { draftGroups } from "./src/report";
 import { persistPhoto, recoverPhotos } from "./src/photoCapture";
 import { deviceReading, recentLocation } from "./src/captureLocation";
 import { prepareInspection } from "./src/preparation";
 import Admin from "./src/Admin";
+import ReportBranding from "./src/ReportBranding";
+import ReportControls from "./src/ReportControls";
+import { blankFinding, blankDetails } from "./src/reportSettings";
 import CaptureDock from "./src/CaptureDock";
 import {
   hasCaptureContent,
@@ -96,7 +111,7 @@ function AudioEvidence({
 function Workspace() {
   const wide = useWindowDimensions().width >= 900;
   const [page, setPage] = useState<
-    "inspections" | "capture" | "report" | "admin"
+    "inspections" | "capture" | "report" | "admin" | "branding"
   >("inspections");
   const [records, setRecords] = useState<LocalRecord[]>([]);
   const [current, setCurrent] = useState<Inspection | null>(null);
@@ -154,6 +169,15 @@ function Workspace() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [store, setStore] = useState<LocalStore | null>(null);
+  const [importCandidates, setImportCandidates] = useState<
+    LocalRecord[] | null
+  >(null);
+  const [importSelection, setImportSelection] = useState<string[]>([]);
+  const importLock = useRef(false);
+  const processingLock = useRef(false);
+  const [importScope, setImportScope] = useState(mockWorkspaceScope);
+  const [localDiagnostics, setLocalDiagnostics] =
+    useState<LocalDiagnostics | null>(null);
   const storeRef = useRef<LocalStore | null>(null);
   const saveFailure = useRef<unknown>(null);
   const writes = useRef(Promise.resolve());
@@ -245,6 +269,10 @@ function Workspace() {
     setStore(null);
     storeRef.current = null;
     setRecords([]);
+    setImportCandidates(null);
+    setImportSelection([]);
+    setImportScope(mockWorkspaceScope);
+    setLocalDiagnostics(null);
     void openLocalStore(`${userId}-${org}`)
       .then(async (local) => {
         if (!active) return;
@@ -297,6 +325,20 @@ function Workspace() {
   }, [page, editing, selected]);
   function save(next: Inspection) {
     if (!store) return;
+    const previous = currentRef.current;
+    if (
+      previous?.reportDetails?.reviewedAt &&
+      next.reportDetails?.reviewedAt === previous.reportDetails.reviewedAt &&
+      JSON.stringify({
+        ...previous,
+        status: next.status,
+        updatedAt: next.updatedAt,
+      }) !== JSON.stringify(next)
+    )
+      next = {
+        ...next,
+        reportDetails: { ...next.reportDetails, reviewedAt: null },
+      };
     const updated = { ...next, updatedAt: new Date().toISOString() };
     currentRef.current = updated;
     setCurrent(updated);
@@ -322,7 +364,19 @@ function Workspace() {
     if (saveFailure.current) throw saveFailure.current;
   }
   function updateInspection(patch: Partial<Inspection>) {
-    if (currentRef.current) save({ ...currentRef.current, ...patch });
+    if (currentRef.current) {
+      const next = { ...currentRef.current, ...patch };
+      if (
+        !patch.reportDetails?.reviewedAt &&
+        currentRef.current.reportDetails?.reviewedAt
+      )
+        next.reportDetails = {
+          ...currentRef.current.reportDetails,
+          ...patch.reportDetails,
+          reviewedAt: null,
+        };
+      save(next);
+    }
   }
   function updateObservation(
     id: string,
@@ -370,7 +424,9 @@ function Workspace() {
     currentRef.current = inspection;
     setCurrent(inspection);
     setSelected(inspection.observations[0]?.id || null);
-    captureLabels.current = carryCaptureLabels(inspection.observations.at(-1));
+    captureLabels.current = carryCaptureLabels(
+      inspection.observations[inspection.observations.length - 1],
+    );
     setPage("capture");
     setEditing(false);
     draftRef.current = null;
@@ -743,6 +799,69 @@ function Workspace() {
       setBusy(false);
     }
   }
+  async function reviewLocalImports(recover = false, scope = importScope) {
+    setBusy(true);
+    try {
+      const source = await openLocalStore(scope);
+      if (recover) {
+        const failures = await recoverPhotos(source, photoIO);
+        if (failures.length)
+          throw new Error(
+            "Some original captures still need recovery. No imports were made.",
+          );
+      }
+      setImportCandidates(await source.list());
+      setImportSelection([]);
+    } catch (e) {
+      errorMessage(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function copyLocalImports() {
+    if (!store || !supabase || !editor || importLock.current) return;
+    importLock.current = true;
+    setBusy(true);
+    try {
+      await flushWrites();
+      const { data: member, error } = await supabase
+        .from("organisation_members")
+        .select("role")
+        .eq("organisation_id", org)
+        .eq("user_id", userId)
+        .single();
+      if (error || !member || !["admin", "inspector"].includes(member.role))
+        throw new Error(
+          "Current organisation permission could not be verified. Originals remain on this device.",
+        );
+      const source = await openLocalStore(importScope);
+      let copied = 0,
+        skipped = 0;
+      for (const id of importSelection) {
+        const result = await importLocalInspection(source, store, id, org, {
+          read: readBytes,
+          hash: sha256,
+          remote: async (id) =>
+            (await supabaseTransport(supabase!, readBytes, sha256).lookup!(id))
+              ?.document || null,
+        });
+        if (result.imported) copied++;
+        else skipped++;
+      }
+      setRecords(await store.list());
+      setImportCandidates(null);
+      setImportSelection([]);
+      setMessage(
+        `${copied} inspection(s) copied; ${skipped} already imported. Local originals remain intact. Select Synchronise queue to upload/pull; no AI was requested.`,
+      );
+    } catch (e) {
+      errorMessage(e);
+      setRecords(await store.list());
+    } finally {
+      importLock.current = false;
+      setBusy(false);
+    }
+  }
   async function sync(id?: string) {
     if (!store || !supabase) {
       setMessage(
@@ -765,52 +884,20 @@ function Workspace() {
         .eq("organisation_id", org)
         .order("updated_at", { ascending: false });
       if (error) throw error;
-      for (const row of data || []) {
-        const local = await store.get(row.document.id);
-        if (local?.dirty) continue;
-        for (const ev of (row.document as Inspection).observations.flatMap(
-          (o) => o.evidence,
-        )) {
-          if (ev.synthetic) continue;
-          const existing = local?.document.observations
-            .flatMap((o) => o.evidence)
-            .find((e) => e.id === ev.id);
-          ev.originalUri = existing?.originalUri || "";
-          ev.aiUri = existing?.aiUri || null;
-          if (ev.kind === "photo") {
-            ev.preparation =
-              existing?.preparation || (ev.aiUri ? "ready" : "pending");
-            ev.preparationError = existing?.preparationError || null;
-          }
-          for (const variant of ["original", "ai"] as const) {
-            const path = variant === "original" ? ev.originalPath : ev.aiPath;
-            if (!path || (variant === "original" ? ev.originalUri : ev.aiUri))
-              continue;
-            const { data: file, error: downloadError } = await supabase.storage
-              .from("inspection-evidence")
-              .download(path);
-            if (downloadError || !file)
-              throw new Error(
-                "Historical evidence could not be downloaded. Retry synchronisation.",
-              );
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            if (variant === "original" && (await sha256(bytes)) !== ev.sha256)
-              throw new Error("Downloaded evidence checksum mismatch.");
-            const uri = await writeBytes(
-              bytes,
-              `${ev.id}-${variant}`,
-              ev.kind === "photo"
-                ? "jpg"
-                : ev.mimeType.includes("webm")
-                  ? "webm"
-                  : "m4a",
+      await pullInspections(store, org, data || [], {
+        hash: sha256,
+        write: writeBytes,
+        download: async (path) => {
+          const { data: file, error } = await supabase!.storage
+            .from("inspection-evidence")
+            .download(path);
+          if (error || !file)
+            throw new Error(
+              "Historical evidence could not be downloaded. Retry synchronisation.",
             );
-            if (variant === "original") ev.originalUri = uri;
-            else ev.aiUri = uri;
-          }
-        }
-        await store.importRemote(row.document, row.revision);
-      }
+          return blobBytes(file);
+        },
+      });
       const next = await store.list();
       setRecords(next);
       const updated = next.find(
@@ -829,7 +916,7 @@ function Workspace() {
     }
   }
   async function processInspection(targetId?: string, regenerate = false) {
-    if (!currentRef.current || !store) return;
+    if (!currentRef.current || !store || processingLock.current) return;
     let snapshot = currentRef.current;
     if (snapshot.status === "capturing") {
       setMessage("Finish the inspection before processing.");
@@ -844,6 +931,8 @@ function Workspace() {
       };
       save(snapshot);
     }
+    processingLock.current = true;
+    let stage: ProcessingStage = "local_save";
     setBusy(true);
     setMessage("");
     try {
@@ -882,6 +971,7 @@ function Workspace() {
         );
       } else {
         if (!acceptedQuote.current) {
+          stage = "photo_preparation";
           setProgress("Preparing saved originals; no paid request sent");
           const prepared = await prepareInspection(
             store,
@@ -892,7 +982,10 @@ function Workspace() {
           snapshot = prepared.document;
           currentRef.current = snapshot;
           setCurrent(snapshot);
+          if (prepared.failures.length)
+            throw prepared.errors[0] || new Error("Photo preparation failed.");
         }
+        stage = "synchronisation";
         setProgress("Synchronising original evidence");
         await syncInspection(
           store,
@@ -900,6 +993,7 @@ function Workspace() {
           supabaseTransport(supabase!, readBytes, sha256),
         );
         if (!acceptedQuote.current) {
+          stage = "estimate";
           setProgress("Estimating provider usage; no paid request sent");
           const quote = await apiRequest("/estimate", org, {
             method: "POST",
@@ -917,6 +1011,7 @@ function Workspace() {
         setProgress(
           "Processing requested evidence. Keep this screen open; requests use the durable job cache.",
         );
+        stage = "paid_request";
         const result = await apiRequest("/process", org, {
           method: "POST",
           body: JSON.stringify({
@@ -928,6 +1023,7 @@ function Workspace() {
             ...(targetId ? { observationId: targetId } : {}),
           }),
         });
+        stage = "apply_results";
         if (currentRef.current?.updatedAt !== snapshot.updatedAt)
           throw new Error(
             "Inspection changed during processing. Cached results are available on the next processing request.",
@@ -956,11 +1052,15 @@ function Workspace() {
             : "AI suggestions ready for inspector review. Usage recorded by the backend.",
         );
       }
+      stage = "persist_report";
       await flushWrites();
       setPage("report");
     } catch (e) {
-      errorMessage(e);
+      const failure = processingFailure(stage, e);
+      console.warn("[Impulse Inspect processing]", failure.diagnostic);
+      setMessage(failure.message);
     } finally {
+      processingLock.current = false;
       acceptedQuote.current = null;
       setBusy(false);
       setProgress("");
@@ -971,7 +1071,7 @@ function Workspace() {
     setBusy(true);
     try {
       const { error } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim(),
         password,
       });
       if (error) throw error;
@@ -990,7 +1090,12 @@ function Workspace() {
           { id: "report", label: "Report review", icon: "≡" },
         ]
       : []),
-    ...(admin ? [{ id: "admin", label: "AI expenditure", icon: "◴" }] : []),
+    ...(admin
+      ? [
+          { id: "admin", label: "AI expenditure", icon: "◴" },
+          { id: "branding", label: "Report branding", icon: "B" },
+        ]
+      : []),
   ];
   if (liveMode && !userId)
     return (
@@ -1019,6 +1124,35 @@ function Workspace() {
             onPress={() => void signIn()}
             disabled={busy}
           />
+          {Platform.OS === "web" && (
+            <Button
+              title="Forgot password?"
+              secondary
+              disabled={busy}
+              onPress={() => {
+                if (!email.trim()) {
+                  setMessage("Enter your email address first.");
+                  return;
+                }
+                setBusy(true);
+                void supabase!.auth
+                  .resetPasswordForEmail(email.trim(), {
+                    redirectTo: window.location.origin + "/",
+                  })
+                  .then(({ error }) =>
+                    setMessage(
+                      error
+                        ? "Recovery email could not be sent. Wait a moment and try again."
+                        : "If this account exists, a recovery email has been sent. Open the newest link once on this PC while the app is running.",
+                    ),
+                  )
+                  .catch(() =>
+                    setMessage("Connection failed. Please try again."),
+                  )
+                  .finally(() => setBusy(false));
+              }}
+            />
+          )}
           <Text accessibilityRole="alert" style={styles.body}>
             {message}
           </Text>
@@ -1148,6 +1282,15 @@ function Workspace() {
               </Pressable>
             </View>
           )}
+          {current?.localImport && (
+            <View style={appStyles.notice}>
+              <Text style={styles.body}>
+                Imported from this device's local mock workspace. Imported AI
+                suggestions are simulated drafts, not verified observations. The
+                original local inspection is retained.
+              </Text>
+            </View>
+          )}
           {liveMode && (
             <View style={styles.row}>
               {memberships.map((m) => (
@@ -1175,6 +1318,125 @@ function Workspace() {
           )}
           {page === "inspections" && (
             <>
+              {liveMode && editor && (
+                <View style={styles.card}>
+                  <Text style={styles.h2}>
+                    Bring local inspections into your organisation
+                  </Text>
+                  <Text style={styles.body}>
+                    Review this device's local mock workspace. Copy only
+                    selected inspections to organisation {org}. Original photos,
+                    voice notes and local records stay on this device. Copies
+                    upload only when you select Synchronise queue.
+                  </Text>
+                  <Button
+                    title="Inspect local history on this device"
+                    secondary
+                    disabled={busy}
+                    onPress={() => {
+                      setBusy(true);
+                      void inspectLocalHistory()
+                        .then(setLocalDiagnostics)
+                        .catch(errorMessage)
+                        .finally(() => setBusy(false));
+                    }}
+                  />
+                  {localDiagnostics && (
+                    <View style={{ gap: 10 }}>
+                      <Text style={styles.body}>{localDiagnostics.note}</Text>
+                      <Text style={styles.body}>
+                        {localDiagnostics.evidenceFiles} original/derived
+                        evidence file(s) in this sandbox;{" "}
+                        {localDiagnostics.otherDatabaseCount} other scoped
+                        database(s), whose contents were not opened.
+                      </Text>
+                      {localDiagnostics.mockDatabases.map((db) => (
+                        <View key={db.name} style={{ gap: 8 }}>
+                          <Text style={styles.body}>
+                            {db.name}:{" "}
+                            {db.records === null
+                              ? "unreadable record count"
+                              : `${db.records} local record(s)`}
+                          </Text>
+                          {!!db.records && (
+                            <Button
+                              secondary
+                              disabled={busy}
+                              title={`Review existing workspace · ${db.records} records`}
+                              onPress={() => {
+                                setImportScope(db.scope);
+                                void reviewLocalImports(false, db.scope);
+                              }}
+                            />
+                          )}
+                        </View>
+                      ))}
+                      {!localDiagnostics.mockDatabases.some(
+                        (db) => !!db.records,
+                      ) && (
+                        <Text style={styles.body}>
+                          No populated mock database was found in this Expo
+                          experience. Keep Expo Go installed and check the
+                          previous entry under recent projects. Opening a
+                          different Expo URL can use a different sandbox. Do not
+                          reset storage or create replacement inspections.
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                  {importCandidates === null ? (
+                    <Button
+                      title="Review local mock inspections"
+                      secondary
+                      disabled={!store || busy}
+                      onPress={() => void reviewLocalImports()}
+                    />
+                  ) : (
+                    <>
+                      <Text style={styles.body}>
+                        {importCandidates.length} local inspection(s).
+                        Previously imported snapshots are skipped; later source
+                        edits are not merged automatically.
+                      </Text>
+                      {importCandidates.map((r) => (
+                        <Button
+                          key={r.document.id}
+                          secondary
+                          disabled={busy}
+                          title={`${importSelection.includes(r.document.id) ? "Selected" : "Select"}: ${r.document.site || r.document.customer || "Untitled inspection"} · ${r.document.observations.length} observations · ${r.document.synthetic ? "synthetic" : "local capture"}`}
+                          onPress={() =>
+                            setImportSelection((s) =>
+                              s.includes(r.document.id)
+                                ? s.filter((id) => id !== r.document.id)
+                                : [...s, r.document.id],
+                            )
+                          }
+                        />
+                      ))}
+                      <Button
+                        title={`Copy ${importSelection.length} selected inspection(s)`}
+                        disabled={busy || !importSelection.length}
+                        onPress={() => void copyLocalImports()}
+                      />
+                      <Button
+                        title="Recover interrupted local captures"
+                        secondary
+                        disabled={busy}
+                        onPress={() => void reviewLocalImports(true)}
+                      />
+                      <Button
+                        title="Cancel import"
+                        secondary
+                        disabled={busy}
+                        onPress={() => {
+                          setImportCandidates(null);
+                          setImportSelection([]);
+                        }}
+                      />
+                    </>
+                  )}
+                </View>
+              )}
               <View style={[styles.row, { justifyContent: "space-between" }]}>
                 <View style={{ gap: 7 }}>
                   <Text style={styles.h1}>Every detail. Captured.</Text>
@@ -1317,6 +1579,7 @@ function Workspace() {
                           {r.document.status.toUpperCase()}
                         </Badge>
                         {r.document.synthetic && <Badge>SYNTHETIC</Badge>}
+                        {r.document.localImport && <Badge>LOCAL IMPORT</Badge>}
                         {liveMode && (
                           <Text style={{ color: colors.muted, fontSize: 10 }}>
                             {r.dirty
@@ -1674,6 +1937,13 @@ function Workspace() {
                   }}
                 />
               </View>
+              <ReportControls
+                inspection={current}
+                editable={editor}
+                onChange={updateInspection}
+                onError={setMessage}
+                beforeExport={flushWrites}
+              />
               <View style={appStyles.notice}>
                 <Text style={styles.body}>
                   AI categories, image usability checks and transcripts are
@@ -1839,6 +2109,73 @@ function Workspace() {
                       })
                     }
                   />
+                  {(
+                    ["asset", "category", "actions", "limitations"] as const
+                  ).map((key) => (
+                    <Field
+                      key={key}
+                      label={"Reviewed finding " + key}
+                      value={(o.reportContent || blankFinding)[key]}
+                      multiline
+                      editable={editor && !busy}
+                      onChangeText={(value) =>
+                        updateObservation(o.id, {
+                          reportContent: {
+                            ...(o.reportContent || blankFinding),
+                            [key]: value,
+                          },
+                          review: "pending",
+                          reviewedAt: null,
+                        })
+                      }
+                    />
+                  ))}
+                  {o.evidence
+                    .filter((e) => e.kind === "photo")
+                    .map((e, n) => (
+                      <View key={e.id}>
+                        <Field
+                          label={"Photograph " + (n + 1) + " caption"}
+                          value={o.reportContent?.captions[e.id] || ""}
+                          editable={editor && !busy}
+                          onChangeText={(value) =>
+                            updateObservation(o.id, {
+                              reportContent: {
+                                ...(o.reportContent || blankFinding),
+                                captions: {
+                                  ...(o.reportContent?.captions || {}),
+                                  [e.id]: value,
+                                },
+                              },
+                              review: "pending",
+                              reviewedAt: null,
+                            })
+                          }
+                        />
+                        <Button
+                          title={
+                            o.reportContent?.largePhotos?.includes(e.id)
+                              ? "Use standard size for photograph " + (n + 1)
+                              : "Show photograph " + (n + 1) + " at full width"
+                          }
+                          secondary
+                          disabled={!editor || busy}
+                          onPress={() => {
+                            const reportContent =
+                              o.reportContent || blankFinding;
+                            const selected = reportContent.largePhotos || [];
+                            updateObservation(o.id, {
+                              reportContent: {
+                                ...reportContent,
+                                largePhotos: selected.includes(e.id)
+                                  ? selected.filter((id) => id !== e.id)
+                                  : [...selected, e.id],
+                              },
+                            });
+                          }}
+                        />
+                      </View>
+                    ))}
                   <View style={styles.row}>
                     <Button
                       title="Approve finding"
@@ -1916,8 +2253,17 @@ function Workspace() {
               </View>
             </>
           )}
+          {page === "branding" && admin && (
+            <ReportBranding
+              key={org}
+              organisationId={org}
+              onError={setMessage}
+            />
+          )}
           {page === "admin" && admin && (
-            <Admin organisationId={org} onError={setMessage} />
+            <>
+              <Admin organisationId={org} onError={setMessage} />
+            </>
           )}
         </ScrollView>
         {page === "capture" && current && (
@@ -1985,10 +2331,19 @@ function Workspace() {
                   requires attention.
                 </Text>
               )}
+              {costReview.quote.firstPaidTestApproved === false && (
+                <Text style={styles.body}>
+                  Live AI is configured. The first paid inspection test is
+                  awaiting explicit owner approval.
+                </Text>
+              )}
               <Button
                 title="Confirm paid processing"
                 disabled={
-                  costReview.quote.blocked || costReview.quote.allowanceExceeded
+                  costReview.quote.blocked ||
+                  costReview.quote.allowanceExceeded ||
+                  costReview.quote.paidProcessingEnabled === false ||
+                  costReview.quote.firstPaidTestApproved === false
                 }
                 onPress={() => {
                   const c = costReview;
@@ -2053,9 +2408,14 @@ function Workspace() {
   );
 }
 export default function App() {
+  const [recovering, setRecovering] = useState(liveMode && recoveryIntent);
   return (
     <SafeAreaProvider>
-      <Workspace />
+      {recovering ? (
+        <PasswordRecovery onDone={() => setRecovering(false)} />
+      ) : (
+        <Workspace />
+      )}
     </SafeAreaProvider>
   );
 }

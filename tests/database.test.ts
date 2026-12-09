@@ -1,3 +1,4 @@
+import { defaultBranding } from "../src/reportSettings";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -17,6 +18,7 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
       create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text); alter table storage.objects enable row level security;
       create function storage.foldername(text) returns text[] language sql immutable as $$select (string_to_array($1,'/'))[1:array_length(string_to_array($1,'/'),1)-1]$$;
+      create function public.rls_auto_enable() returns event_trigger language plpgsql security definer as $$begin return; end$$;
       grant usage on schema storage to authenticated; grant select,insert,update,delete on storage.objects to authenticated;`);
     await db.exec(
       readFileSync(
@@ -31,6 +33,55 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
       ),
     );
     await db.exec(readFileSync(resolve("supabase/seed.sql"), "utf8"));
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/20261129211656_explicit_api_grants.sql"),
+        "utf8",
+      ),
+    );
+    await db.exec(
+      readFileSync(
+        resolve(
+          "supabase/migrations/20261129215540_restrict_auto_rls_execution.sql",
+        ),
+        "utf8",
+      ),
+    );
+    expect(
+      (
+        await db.query(
+          "select has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') as anonymous_execute, has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') as client_execute",
+        )
+      ).rows,
+    ).toEqual([{ anonymous_execute: false, client_execute: false }]);
+    expect(
+      (
+        await db.query(
+          "select has_table_privilege('service_role','public.ai_settings','SELECT') as server_read, has_table_privilege('authenticated','public.inspections','UPDATE') as client_update, has_table_privilege('authenticated','public.inspections','TRUNCATE') as client_truncate, has_table_privilege('anon','public.evidence','SELECT') as anonymous_read",
+        )
+      ).rows,
+    ).toEqual([
+      {
+        server_read: true,
+        client_update: false,
+        client_truncate: false,
+        anonymous_read: false,
+      },
+    ]);
+    await db.exec(
+      readFileSync(
+        resolve("supabase/migrations/20261208034430_report_engine.sql"),
+        "utf8",
+      ),
+    );
+    await db.exec(
+      readFileSync(
+        resolve(
+          "supabase/migrations/20261208035531_snapshot_reviewed_branding.sql",
+        ),
+        "utf8",
+      ),
+    );
     const user = randomUUID(),
       org = randomUUID(),
       foreignOrg = randomUUID();
@@ -102,6 +153,73 @@ it("applies the migration and enforces organisation isolation, immutable evidenc
         )
       ).rows,
     ).toHaveLength(0);
+    await db.exec("reset role");
+    // Branding RLS and immutable report issuance use the same membership boundary.
+    await db.exec("set role authenticated");
+    await db.query(
+      "insert into public.report_branding(organisation_id,configuration) values($1,$2)",
+      [org, { companyName: "First branding" }],
+    );
+    await expect(
+      db.query(
+        "insert into public.report_branding(organisation_id,configuration) values($1,$2)",
+        [foreignOrg, {}],
+      ),
+    ).rejects.toThrow("row-level security");
+    expect(
+      (await db.query("select * from public.report_branding")).rows,
+    ).toHaveLength(1);
+    await expect(
+      db.query("select public.issue_report($1,1)", [a.id]),
+    ).rejects.toThrow("review required");
+    await db.exec("reset role");
+    a.status = "approved";
+    a.observations.forEach((o) => {
+      o.review = "approved";
+      o.verifiedText = "Reviewed condition";
+    });
+    a.reportDetails = {
+      reference: "TEST-001",
+      inspector: "Synthetic Inspector",
+      inspectionDate: "2026-12-08",
+      scope: "Visual",
+      limitations: "No testing",
+      reviewedAt: new Date().toISOString(),
+      revision: 1,
+      groupBy: "location",
+      branding: { ...defaultBranding, companyName: "First branding" },
+    };
+    await db.query("update public.inspections set document=$1 where id=$2", [
+      a,
+      a.id,
+    ]);
+    await db.exec("set role authenticated");
+    const issued = await db.query<{ id: string }>(
+      "select public.issue_report($1,1) as id",
+      [a.id],
+    );
+    expect(
+      (
+        await db.query<{ id: string }>(
+          "select public.issue_report($1,1) as id",
+          [a.id],
+        )
+      ).rows[0]!.id,
+    ).toBe(issued.rows[0]!.id);
+    await db.query(
+      "update public.report_branding set configuration=$1 where organisation_id=$2",
+      [{ companyName: "Changed branding" }, org],
+    );
+    expect(
+      (
+        await db.query<{ branding: { companyName: string } }>(
+          "select branding from public.issued_reports",
+        )
+      ).rows[0]!.branding.companyName,
+    ).toBe("First branding");
+    await expect(
+      db.query("update public.issued_reports set template_version='tampered'"),
+    ).rejects.toThrow("permission denied");
     await db.exec("reset role");
     const reserved = await db.query<{ result: any }>(
       "select public.reserve_ai_job($1,$2,$3,$4) as result",
